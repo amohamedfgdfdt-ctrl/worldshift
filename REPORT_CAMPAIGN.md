@@ -1,6 +1,6 @@
 # Phase 3 report — Campaign, economy, and graphics performance
 
-Scope: turn WORLDSHIFT / TERRA into a world-simulation game with a staged campaign, and improve the graphics engine after the flora assets were integrated. Nothing was started from scratch; Sandbox, the water simulation, saves, graphics presets, asset pipeline and procedural fallbacks are all kept.
+Scope: turn WORLDSHIFT into a world-simulation game with a staged campaign, and improve the graphics engine after the flora assets were integrated. Nothing was started from scratch; Sandbox, the water simulation, saves, graphics presets, asset pipeline and procedural fallbacks are all kept.
 
 ## 1. What was implemented
 

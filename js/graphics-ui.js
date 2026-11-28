@@ -30,6 +30,7 @@ export class GraphicsUI {
           <div class="seg" id="gfx-presets">${PRESET_ORDER.map((p) => `<button data-preset="${p}">${tr('gfx.p.' + p)}</button>`).join('')}<button data-preset="custom" disabled>${tr('gfx.custom')}</button></div>
           <div class="gfx-row"><div><b>${tr('gfx.auto')}</b><span>${tr('gfx.auto.d')}</span></div><button class="switch" role="switch" id="gfx-auto" aria-checked="false"></button></div>
           <div class="gfx-row"><div><b>${tr('gfx.dyn')}</b><span>${tr('gfx.dyn.d')}</span></div><button class="switch" role="switch" id="gfx-dyn" aria-checked="true"></button></div>
+          <div class="gfx-row"><div><b>${tr('gfx.fpshud')}</b><span>${tr('gfx.fpshud.d')}</span></div><button class="switch" role="switch" id="gfx-fps" aria-checked="${!!window.TERRA?.fpsHud?.on}"></button></div>
           <div class="gfx-suggest" id="gfx-suggest" hidden></div>
         </div>
         <div class="gfx-live">
@@ -82,6 +83,7 @@ export class GraphicsUI {
         const on = sw.getAttribute('aria-checked') !== 'true';
         sw.setAttribute('aria-checked', on);
         if (sw.id === 'gfx-auto') { this.gfx.auto = on; if (on) this.perf.startAuto(this.gfx.preset === 'custom' ? 'medium' : this.gfx.preset); this._sub(); }
+        else if (sw.id === 'gfx-fps') window.TERRA?.fpsHud?.set(on);
         else this.perf.dynamicRes = on;
       }
     });

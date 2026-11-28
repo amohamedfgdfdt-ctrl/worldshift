@@ -68,6 +68,13 @@ export class UI {
       this.toggleCategory(b.dataset.cat);
     });
     $('#btn-settings').addEventListener('click', () => this.toggleCategory('world'));
+    // brief confirmation when something is placed (presentation only)
+    world.buildings.on?.('change', (e) => {
+      if (e.type !== 'place') return;
+      const a = document.getElementById('actionbar'); if (!a) return;
+      a.classList.remove('placed'); void a.offsetWidth; a.classList.add('placed');
+      clearTimeout(this._placedT); this._placedT = setTimeout(() => a.classList.remove('placed'), 600);
+    });
     $('#btn-gfx').addEventListener('click', () => this.openGraphics?.());
     $('#btn-map').addEventListener('click', () => this.mapUI.toggle());
 
@@ -163,7 +170,7 @@ export class UI {
   _renderRail() {
     this.el.rail.innerHTML = CATEGORIES.map((c) => {
       const lab = tr('cat.' + c.id);
-      return `<button class="rail-btn ${this.cat === c.id ? 'active' : ''}" data-cat="${c.id}" title="${lab}">${icon(c.icon, 22)}<span>${i18n.lang === 'en' ? lab.replace(' Tools', '').replace('World Settings', 'World') : lab.replace('أدوات ', '').replace('إعدادات ', '')}</span></button>`;
+      return `<button class="rail-btn ${this.cat === c.id ? 'active' : ''}" data-cat="${c.id}" title="${lab}"><i class="lamp" aria-hidden="true"></i>${icon(c.icon, 22)}<span>${i18n.lang === 'en' ? lab.replace(' Tools', '').replace('World Settings', 'World') : lab.replace('أدوات ', '').replace('إعدادات ', '')}</span></button>`;
     }).join('');
   }
   /** Re-render the language-dependent parts (called when the language or mode changes). */
@@ -194,14 +201,14 @@ export class UI {
       if (['build', 'road', 'source'].includes(this.tools.mode)) this.tools.setMode('select');
     }
     this.renderPanel();
-    this.el.panel.classList.remove('closed');
+    this.el.panel.classList.remove('closed'); document.body.classList.add('panel-open');
     for (const b of this.el.rail.querySelectorAll('.rail-btn')) b.classList.toggle('active', b.dataset.cat === id);
     $('#btn-settings').classList.toggle('active', id === 'world');
     this.el.panel.scrollTop = 0;
   }
 
   closePanel() {
-    this.el.panel.classList.add('closed');
+    this.el.panel.classList.add('closed'); document.body.classList.remove('panel-open');
     for (const b of this.el.rail.querySelectorAll('.rail-btn')) b.classList.remove('active');
     $('#btn-settings').classList.remove('active');
     this.cat = null;
@@ -231,7 +238,7 @@ export class UI {
 
   renderPanel() {
     const cat = CATEGORIES.find((c) => c.id === this.cat);
-    if (!cat) { this.cat = null; this.el.panel.classList.add('closed'); return; }
+    if (!cat) { this.cat = null; this.el.panel.classList.add('closed'); document.body.classList.remove('panel-open'); return; }
     const w = this.world, wp = w.water.params;
     let body = '';
     if (['buildings', 'nature', 'infrastructure'].includes(cat.id)) {

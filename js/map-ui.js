@@ -50,6 +50,7 @@ export class WorldMap {
 
   show() {
     this.open = true;
+    clearTimeout(this._outT); this.root.classList.remove('out');
     this.root.style.display = 'flex';
     this._resize();
     const fit = this._fit();
@@ -63,7 +64,8 @@ export class WorldMap {
 
   close() {
     this.open = false;
-    this.root.style.display = 'none';
+    this.root.classList.add('out');
+    clearTimeout(this._outT); this._outT = setTimeout(() => { if (!this.open) { this.root.style.display = 'none'; this.root.classList.remove('out'); } }, 190);
     clearInterval(this._tick);
     this._ptrs.clear();
   }

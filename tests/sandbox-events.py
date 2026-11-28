@@ -1,6 +1,6 @@
 import asyncio, threading, functools, http.server, socketserver, time, base64, sys
 from playwright.async_api import async_playwright
-ROOT='/tmp/v3'; PORT=8911
+ROOT='/tmp/v4'; PORT=8911
 def serve():
     h=functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT)
     class S(socketserver.TCPServer): allow_reuse_address=True

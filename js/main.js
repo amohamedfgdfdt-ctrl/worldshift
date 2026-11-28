@@ -118,6 +118,7 @@ async function boot() {
   if (!new URLSearchParams(location.search).has('noassets')) world.assets.loadManifest().catch(() => {});
   window.TERRA = { gameMode, campaign: gameMode.campaign, openPreview: () => ui.openPreview(), world, sim, tools, controls, ui, save, perf, settings, gfx, gfxUI, caps };
   window.TERRA.traffic = world.traffic;
+  import('./fps-hud.js').then((m) => { window.TERRA.fpsHud = m.initFpsHud(perf, world); }).catch(() => {});
 
   // refresh-rate probe (enables 90/120 FPS targets only when the display can show them)
   measureRefresh().then((hz) => { gfx.refreshHz = hz; if (gfxUI.isOpen) gfxUI.refresh(); });

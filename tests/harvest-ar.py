@@ -2,7 +2,7 @@ import asyncio, threading, functools, http.server, socketserver, time, re, json
 from playwright.async_api import async_playwright
 PORT=8921
 def serve():
-    h=functools.partial(http.server.SimpleHTTPRequestHandler, directory='/tmp/v3')
+    h=functools.partial(http.server.SimpleHTTPRequestHandler, directory='/tmp/v4')
     class S(socketserver.TCPServer): allow_reuse_address=True
     with S(("127.0.0.1",PORT),h) as s: s.serve_forever()
 threading.Thread(target=serve,daemon=True).start(); time.sleep(.4)

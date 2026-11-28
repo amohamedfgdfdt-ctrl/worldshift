@@ -247,9 +247,12 @@ export class GameMode {
     hud.addEventListener('click', (e) => {
       const b = e.target.closest('[data-a]'); if (!b) return;
       if (b.dataset.a === 'tog') $('#tracker').classList.toggle('collapsed');
+      else if (b.dataset.a === 'restog') { const m = this.hud.classList.toggle('res-min'); try { localStorage.setItem('worldshift.terra.resmin', m ? '1' : '0'); } catch { /* ignore */ } this._renderHud(true); }
       else if (b.dataset.a === 'stages') this.showStages();
     });
     if (window.matchMedia?.('(max-width: 860px)').matches) $('#tracker').classList.add('collapsed');
+    let rm = null; try { rm = localStorage.getItem('worldshift.terra.resmin'); } catch { /* ignore */ }
+    if (rm === '1' || (rm === null && window.matchMedia?.('(max-width: 560px)').matches)) hud.classList.add('res-min');
   }
 
   _relang() {
@@ -286,6 +289,13 @@ export class GameMode {
   }
 
   _renderHud(force = false) {
+    // coalesce bursts of economy events: at most one HUD refresh every 250 ms (trailing call keeps it current)
+    const nowT = performance.now();
+    if (!force && nowT - (this._hudT || 0) < 250) {
+      if (!this._hudPend) this._hudPend = setTimeout(() => { this._hudPend = 0; this._renderHud(true); }, 260 - (nowT - (this._hudT || 0)));
+      return;
+    }
+    this._hudT = nowT;
     const c = this.campaign; if (!c.run || this.hud.hidden) return;
     const s = this.eco.s, e = this.eco, n = (v) => i18n.num(Math.round(v));
     const pct = (a, b) => Math.max(0, Math.min(100, b > 0 ? a / b * 100 : 100));
@@ -300,7 +310,29 @@ export class GameMode {
       ['traffic', 'hud.traffic', 'car', pct(s.cars, Math.max(1, this.world.traffic ? this.world.traffic.maxCars : 1)), s.houseAccess >= 0.6 ? '' : 'warn', n(s.cars), `${t('hud.access')} ${n(Math.round((s.houseAccess || 0) * 100))}%`],
     ];
     const row = $('#res-row');
-    row.innerHTML = items.map(([k, lbl, ic, p, cl, v, sub]) => `<div class="res ${cl}" data-k="${k}"><div class="t">${icon(ic, 13)}${t(lbl)}</div><b>${v}</b><div class="bar"><i style="width:${p}%"></i></div><small>${sub}</small></div>`).join('');
+    const tip = this.hud.classList.contains('res-min') ? t('hud.expand') : t('hud.collapse');
+    const sig = `${i18n.lang || document.documentElement.lang}|${items.length}`;
+    if (this._hudSig !== sig || !row.querySelector('.res')) {
+      // structure is built once (and on language change); later renders only touch text, bar transform and classes
+      this._hudSig = sig; this._resPrev = {};
+      row.innerHTML = items.map(([k, lbl, ic]) => `<div class="res" data-k="${k}" title="${t(lbl)}"><div class="t">${icon(ic, 13)}<span class="rl">${t(lbl)}</span></div><b></b><div class="bar"><i></i></div><small></small></div>`).join('')
+        + `<button class="res-tog" data-a="restog" type="button">${icon('chev', 16)}</button>`;
+    }
+    const tg = row.querySelector('.res-tog');
+    if (tg) { tg.setAttribute('aria-label', tip); tg.title = tip; tg.setAttribute('aria-expanded', String(!this.hud.classList.contains('res-min'))); }
+    const nodes = row.querySelectorAll('.res');
+    items.forEach(([k, lbl, ic, p, cl, v, sub], i) => {
+      const r = nodes[i]; if (!r) return;
+      const b = r.firstElementChild.nextElementSibling, bar = b.nextElementSibling.firstElementChild, sm = r.lastElementChild;
+      const want = `res ${cl}`.trim();
+      if (r.className.replace(/\s*pulse/, '').trim() !== want) r.className = want + (r.classList.contains('pulse') ? ' pulse' : '');
+      const prev = this._resPrev[k];
+      if (b.textContent !== v) b.textContent = v;
+      if (sm.textContent !== sub) sm.textContent = sub;
+      bar.style.transform = `scaleX(${Math.max(0, Math.min(1, p / 100))})`;
+      this._resPrev[k] = v;
+      if (prev !== undefined && prev !== v) { r.classList.remove('pulse'); void r.offsetWidth; r.classList.add('pulse'); clearTimeout(r._pt); r._pt = setTimeout(() => r.classList.remove('pulse'), 450); }
+    });
     // event chip
     const ev = this.events.active, chip = $('#ev-chip');
     chip.hidden = !ev;
@@ -310,7 +342,7 @@ export class GameMode {
     const day = Math.floor(c.run.elapsedGh / 24) + 1;
     $('#trk-title').textContent = `${i18n.num(STAGES.indexOf(st) + 1)}. ${t(`st.${st.id}.name`)} · ${t('camp.day')} ${i18n.num(day)}`;
     const frac = c.run.status === 'won' ? 1 : c.progressFraction();
-    $('#trk-pct').textContent = `${i18n.num(Math.round(frac * 100))}%`; $('#trk-bar').style.width = `${frac * 100}%`;
+    $('#trk-pct').textContent = `${i18n.num(Math.round(frac * 100))}%`; $('#trk-bar').style.transform = `scaleX(${Math.max(0, Math.min(1, frac))})`;
     const html = objs.map((o) => {
       let val = '';
       if (o.event) val = o.done ? '' : (o.v ? `${i18n.num(o.v)} / ${i18n.num(o.target)}` : '');
