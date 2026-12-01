@@ -1,3 +1,4 @@
+import { i18n } from './i18n.js';
 // External asset pipeline (GLB / glTF 2.0).
 //
 // assets/manifest.json (version 2) lists every external asset: what it replaces
@@ -17,7 +18,7 @@ import { LodInstanceSet } from './instances.js';
 const VEG = Object.keys(Vegetation.SPECIES);
 /** category -> targets it may replace */
 export const CATEGORIES = {
-  building: () => Object.keys(TYPES).filter((k) => !TYPES[k].special && k !== 'tree'),
+  building: () => Object.keys(TYPES).filter((k) => !TYPES[k].special && TYPES[k].kind !== 'tree'),
   tree: () => ['oak', 'pine', 'birch', 'tree'],
   shrub: () => ['bush', 'reed'],
   rock: () => ['rock'],
@@ -115,9 +116,12 @@ export class AssetManager {
     for (const e of errors) { this.failed[e.split(':')[0]] = e; console.warn('[assets]', e); }
     const base = url;
     this.entries = entries;
-    for (const e of entries) {
-      if (!e.enabled || e.category === 'ground') continue;   // disabled / preview-only entries are not applied to the world
+    const todo = entries.filter((e) => e.enabled && e.category !== 'ground');
+    let n = 0;
+    this._progress(0, todo.length);
+    for (const e of todo) {   // disabled / preview-only entries are not applied to the world
       try { await this.loadAsset(e, base); } catch (err) { this.failed[e.id] = String(err.message || err); console.warn('[assets]', e.id, err); }
+      this._progress(++n, todo.length);
     }
     return this.report();
   }
@@ -151,6 +155,36 @@ export class AssetManager {
     return gltf;
   }
 
+  /** Small non-blocking chip while detail models stream in after the game is already playable. */
+  _progress(n, m) {
+    if (typeof document === 'undefined' || !m) return;
+    let c = this._chip;
+    if (n >= m) { if (c) { c.style.opacity = '0'; setTimeout(() => c.remove(), 600); this._chip = null; } return; }
+    if (!c) {
+      c = this._chip = document.createElement('div');
+      c.id = 'asset-progress';
+      c.style.cssText = 'position:fixed;left:50%;bottom:calc(8px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:5;padding:4px 12px;border-radius:12px;background:rgba(20,26,22,.72);color:#e8efe6;font:12px system-ui,sans-serif;pointer-events:none;transition:opacity .5s';
+      document.body.appendChild(c);
+    }
+    c.textContent = i18n.t('load.models', { n, m });
+  }
+
+  /** Texture memory by preset: Low caps model maps at 256, Medium at 512, High keeps the shipped size. */
+  _capTextures(m) {
+    const q = this.world.gfx?.textureQuality ?? 1;
+    const cap = q <= 0 ? 256 : q === 1 ? 512 : 0;
+    if (!cap) return;
+    for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+      const t = m[k]; const im = t && t.image;
+      if (!im || !im.width || im.width <= cap || t.userData._capped) continue;
+      const w = cap, h = Math.max(1, Math.round(im.height * cap / im.width));
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, w, h);
+      if (im.close) { try { im.close(); } catch { /* ignore */ } }
+      t.image = c; t.userData._capped = true; t.needsUpdate = true;
+    }
+  }
+
   // ------------------------------------------------------------------ loading one asset
   /** Load + flatten + scale one variant (all its LOD levels). Does not touch the world. */
   async loadVariant(v, base = location.href) {
@@ -161,7 +195,7 @@ export class AssetManager {
       try {
         const gltf = await this._parse(new URL(l.url, base).href);
         const f = this.flatten(gltf.scene);
-        for (const m of f.materials) this._fixFoliage(m);
+        for (const m of f.materials) { this._fixFoliage(m); this._capTextures(m); }
         levels.push({ ...f, distance: l.distance, url: l.url, level: l.level });
       } catch (err) {
         if (i === 0) throw new Error(`high-detail model failed: ${err.message || err}`);

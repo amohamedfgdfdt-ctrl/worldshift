@@ -7,6 +7,7 @@ import { formatClock } from './utils.js';
 import { DEFAULT_SEED, CELL, N, VERTS, isTouchDevice } from './config.js';
 import { windUniforms } from './vegetation.js';
 import { WorldMap } from './map-ui.js';
+import { SHOP, shopState } from './shops.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const isMobile = () => window.matchMedia('(max-width: 860px)').matches;
@@ -276,7 +277,7 @@ export class UI {
           ${this._seg('evFreq', tr('p.evfreq'), [['rare', tr('p.rare')], ['normal', tr('p.normal')], ['frequent', tr('p.frequent')]], s.evFreq || 'normal')}
           ${this._seg('evPower', tr('p.evpower'), [['mild', tr('p.mild')], ['normal', tr('p.normal')], ['severe', tr('p.severe')]], s.evPower || 'normal')}
           <div class="btn-row" style="margin-top:8px">
-            <button class="btn" data-act="ev-now" data-ev="rain">${tr('ev.rain')}</button><button class="btn" data-act="ev-now" data-ev="storm">${tr('ev.storm')}</button><button class="btn" data-act="ev-now" data-ev="drought">${tr('ev.drought')}</button>
+            <button class="btn" data-act="ev-now" data-ev="rain">${tr('ev.rain')}</button><button class="btn" data-act="ev-now" data-ev="storm">${tr('ev.storm')}</button><button class="btn" data-act="ev-now" data-ev="drought">${tr('ev.drought')}</button><button class="btn" data-act="ev-now" data-ev="flood">${tr('ev.flood')}</button>
           </div>
           <p class="help">${tr('help.evnow')}</p>
         </div>
@@ -347,7 +348,7 @@ export class UI {
       case 'seg': this.settings.apply({ [a.dataset.key]: a.dataset.v }); this.renderPanel(); break;
       case 'ev-now': {
         if (this.gameMode?.inCampaign) { this.toast(tr('cost.locked'), 'warn'); break; }
-        const dur = { rain: 5, storm: 3, drought: 10 }[a.dataset.ev] || 5;
+        const dur = { rain: 5, storm: 3, drought: 10, flood: 8 }[a.dataset.ev] || 5;
         this.sim.events.start(a.dataset.ev, dur, 'manual'); this.save.markDirty(); break;
       }
       case 'gfx': this.openGraphics?.(); break;
@@ -423,7 +424,7 @@ export class UI {
     const dyn = $('#info-dyn'); if (!dyn) return;
     const w = this.world, bs = w.buildings, f = w.field;
     const kv = (k, v, cls = '') => `<div class="kv"><span>${k}</span><b class="${cls}">${v}</b></div>`;
-    let h = '';
+    let h = ''; dyn.onclick = null;
     if (sel.kind === 'building') {
       const b = bs.buildings.get(sel.id);
       if (!b) { this.tools.select(null); return; }
@@ -432,14 +433,32 @@ export class UI {
       h += kv(tr('i.elevation'), `${b.y.toFixed(1)} m`);
       if (t.kind !== 'tree') { const acc = bs.accessCell(b); h += kv(tr('i.roadaccess'), acc ? tr('i.connected') : tr('i.notconnected'), acc ? 'good' : 'warn'); }
       if (t.kind === 'house') h += kv(tr('i.residents'), `${b.state.residents} / ${t.capacity}`, b.state.residents ? 'good' : '');
-      if (t.kind === 'factory') h += kv(tr('i.jobs'), t.jobs);
+      if (t.kind === 'factory') {h += kv(tr('i.jobs'), t.jobs);h += kv(tr('factory.raw'),this.sim.economy.shops.raw.toFixed(1));h += kv(tr('factory.output'),(this.sim.economy.shops.rate.produced||0).toFixed(1));}
       if (t.kind === 'tank') {
         const s = w.water.sinks.find((q) => q.id === b.sinkId);
         const st = s ? s.stored : 0;
         h += kv(tr('i.stored'), `${Math.round(st).toLocaleString()} / ${t.capacity.toLocaleString()} m³`, st > 0 ? 'good' : '');
       }
       if (t.kind === 'power') { const o = this.sim.economy.s; h += kv(tr('hud.energy'), t.key === 'solar_plant' ? `${Math.round((o.solar || 0) / Math.max(1, o.counts.solar_plant || 1))} / 45` : `${Math.round((o.wind || 0) / Math.max(1, o.counts.wind_turbine || 1))} / 38`, 'good'); }
-      if (t.kind === 'farm') { const ir = bs.irrigation(b); h += kv(tr('i.irrigation'), tr('irr.' + ir.label), ir.label === 'None nearby' ? 'warn' : 'good'); }
+      if (t.kind === 'farm') { const c=b.state.crop; h += kv(tr('crop.activity'), tr('crop.phase.'+(c?.phase??0)));h += kv(tr('crop.harvests'), i18n.num(c?.harvests??0)); const ir = bs.irrigation(b); h += kv(tr('i.irrigation'), tr('irr.' + ir.label), ir.label === 'None nearby' ? 'warn' : 'good'); }
+      if (t.kind === 'shop') {
+        const K = SHOP.kinds[b.key], st = shopState(b), done = (b.state.build ?? 1) >= 1;
+        h += kv(tr('shop.status'), tr(st.hourSold>0?'shop.open':'shop.wait'));
+        const products = {shop_grocery:['food_apple_01','lemon','long_life_food'],shop_cafe:['jug_01','CheeseBox_01'],shop_feed:['cement_bag'],shop_spice:['brass_pot_01','wooden_bowl_02']}[b.key] || [];
+        h += `<div class="shop-products">${products.map(p=>`<img src="./assets/shop-icons/${p}.png" alt="${tr('shop.item.'+p)}" title="${tr('shop.item.'+p)}" loading="lazy">`).join('')}</div><small>${tr('shop.bundle')}</small>`;
+        h += kv(tr('shop.stock'), `${Math.round(st.stock)} / ${SHOP.cap}${st.incoming ? ' (+' + Math.round(st.incoming) + ' ' + tr('shop.incoming') + ')' : ''}`, st.out ? 'bad' : st.stock < SHOP.cap * 0.3 ? 'warn' : 'good');
+        h += kv(tr('shop.price'), `<span class="shop-price"><button data-shop="-" aria-label="-">−</button> ${(K.base * st.price).toFixed(1)} <button data-shop="+" aria-label="+">+</button></span>`);
+        h += kv(tr('shop.received'), i18n.num(Math.round(st.received || 0)));
+        h += kv(tr('shop.delivery'), st.incoming ? `${st.incoming.toFixed(0)} / ${Math.max(0,st.eta).toFixed(1)} h (${tr('shop.src.' + (st.source || 'none'))})` : tr('shop.none'));
+        const wr = this.sim.economy.s.wf?.roles.shop;
+        h += kv(tr('shop.staff'), wr ? `${wr.filled} / ${wr.slots}` : '0');
+        h += kv(tr('shop.sales'), `${i18n.num(Math.round(st.sold))} ${tr('shop.units')} · ${i18n.num(Math.round(st.rev))}`);
+        h += kv(tr('shop.supplies'), `${i18n.num(Math.round(st.cost))}`);
+        h += kv(tr('shop.profit'), i18n.num(Math.round(st.rev - st.cost - (st.wages || 0) - (st.upkeep || 0))), st.rev - st.cost - (st.wages || 0) - (st.upkeep || 0) >= 0 ? 'good' : 'bad');
+        if (!done) h += kv(tr('shop.build'), `${Math.round((b.state.build ?? 0) * 100)}%`);
+        dyn.onclick = (ev) => { const bt = ev.target.closest('[data-shop]'); if (!bt) return; st.price = Math.max(0.6, Math.min(1.6, +(st.price + (bt.dataset.shop === '+' ? 0.1 : -0.1)).toFixed(2))); this.refreshInfo(); };
+      }
+      if (t.kind === 'garage') { const W = this.sim.economy.s.wf; h += kv(tr('i.jobs'), W ? `${W.roles.transport.filled} / ${W.roles.transport.slots}` : '—'); }
       if (t.solid !== false) { const fl = bs.floodInfo(b); h += kv(tr('i.flood'), tr('flood.' + fl.label), fl.depth > 0.5 ? 'bad' : fl.depth > 0.03 ? 'warn' : 'good'); }
       h += kv(tr('i.cell'), `${b.cx}, ${b.cz}`);
     } else if (sel.kind === 'road') {
@@ -486,7 +505,7 @@ export class UI {
     const name = t.mode === 'build' ? tr('b.' + t.key) : t.mode === 'road' ? tr('ab.road') : tr('tool.watersource');
     const ic = t.mode === 'build' ? TYPES[t.key].icon : t.mode === 'road' ? 'road' : 'source';
     a.innerHTML = `<div class="ab-name">${icon(ic, 18)}<span>${name}</span></div>
-      ${t.mode === 'build' && TYPES[t.key].w !== TYPES[t.key].d ? `<button class="ab-btn" data-ab="rot" title="${tr('ab.rotate')}">${icon('rot', 18)}</button>` : t.mode === 'build' && t.key !== 'tree' ? `<button class="ab-btn" data-ab="rot" title="${tr('ab.rotate')}">${icon('rot', 18)}</button>` : ''}
+      ${t.mode === 'build' && TYPES[t.key].w !== TYPES[t.key].d ? `<button class="ab-btn" data-ab="rot" title="${tr('ab.rotate')}">${icon('rot', 18)}</button>` : t.mode === 'build' ? `<button class="ab-btn" data-ab="rot" title="${tr('ab.rotate')}">${icon('rot', 18)}</button>` : ''}
       <button class="ab-btn ok" data-ab="ok" title="${tr('ab.place')}">${icon('check', 20)}<span>${tr('ab.placelbl')}</span></button>
       <button class="ab-btn no" data-ab="no" title="${tr('ab.cancel')}">${icon('x', 18)}</button>`;
     a.classList.remove('closed');

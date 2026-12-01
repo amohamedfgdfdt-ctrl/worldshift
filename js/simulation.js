@@ -70,7 +70,7 @@ export class Simulation extends Emitter {
     let changed = false;
     for (const b of bs.buildings.values()) {
       const t = TYPES[b.key];
-      if (t.kind !== 'house') continue;
+      if (t.kind !== 'house' || (b.state.build ?? 1) < 1) continue;
       const flood = bs.floodInfo(b).depth;
       const eco = this.economy?.enforce ? this.economy : null;   // Campaign: needs gate growth
       if (flood > 0.5 || (eco && eco.mustLeave())) { if (b.state.residents > 0) { b.state.residents--; changed = true; } }

@@ -3,12 +3,12 @@
 import { i18n } from './i18n.js';
 
 /** Items available from the start of the Campaign. Everything else is a reward. */
-export const BASE_KIT = { types: ['house_small', 'tree', 'road', 'water_tank'], tools: ['pour', 'source'] };
+export const BASE_KIT = { types: ['house_small', 'tree', 'tree_pine', 'tree_birch', 'tree_fruit', 'tree_jacaranda', 'road', 'water_tank'], tools: ['pour', 'source'] };
 
 // n = target value, h = sustain hours (game time), bonus = only counts for the 3rd star.
 export const STAGES = [
   {
-    id: 's1', seed: 7, difficulty: 1, par: [2, 1.2], stab: 40,
+    id: 's1', win: 56, seed: 7, difficulty: 1, par: [2, 1.2], stab: 40,
     env: { funds: 4000, food: 0, sourceRate: 1, wind: 0.6, cloud: 0.35, hour: 9 }, needs: [],
     objectives: [
       { id: 'a', type: 'build', key: 'house_small', n: 2 },
@@ -20,7 +20,7 @@ export const STAGES = [
     rewards: { types: ['farm'], tools: [] },
   },
   {
-    id: 's2', seed: 21, difficulty: 1, par: [3, 2], stab: 60,
+    id: 's2', win: 80, seed: 21, difficulty: 1, par: [3, 2], stab: 60,
     env: { funds: 4200, food: 0, sourceRate: 1, wind: 0.6, cloud: 0.4, hour: 8 }, needs: ['water'],
     objectives: [
       { id: 'a', type: 'build', key: 'house_small', n: 6 },
@@ -34,7 +34,7 @@ export const STAGES = [
     rewards: { types: ['solar_plant', 'wind_turbine'], tools: [] },
   },
   {
-    id: 's3', seed: 42, difficulty: 2, par: [4, 3], stab: 65,
+    id: 's3', win: 88, seed: 42, difficulty: 2, par: [4, 3], stab: 65,
     env: { funds: 5500, food: 150, sourceRate: 0.85, wind: 0.6, cloud: 0.4, hour: 7 }, needs: ['water', 'food'],
     objectives: [
       { id: 'a', type: 'farmsIrrigated', n: 3 },
@@ -46,7 +46,7 @@ export const STAGES = [
     rewards: { types: ['factory_small'], tools: [] },
   },
   {
-    id: 's4', seed: 99, difficulty: 2, par: [4.5, 3.5], stab: 65,
+    id: 's4', win: 104, seed: 99, difficulty: 2, par: [4.5, 3.5], stab: 65,
     env: { funds: 8500, food: 300, sourceRate: 1, wind: 0.9, cloud: 0.6, hour: 10 }, needs: ['water', 'food', 'energy'],
     objectives: [
       { id: 'a', type: 'build', key: 'solar_plant', n: 1 },
@@ -56,10 +56,10 @@ export const STAGES = [
       { id: 'e', type: 'needs', h: 8, what: ['water', 'food'] },
       { id: 'f', type: 'stability', n: 75, h: 8, bonus: true },
     ],
-    rewards: { types: ['house_medium'], tools: [] },
+    rewards: { types: ['house_medium', 'shop_grocery', 'shop_cafe', 'shop_feed', 'shop_spice', 'garage'], tools: [] },
   },
   {
-    id: 's5', seed: 555, difficulty: 3, par: [5, 3.5], stab: 65,
+    id: 's5', win: 120, seed: 555, difficulty: 3, par: [5, 3.5], stab: 65,
     env: { funds: 7500, food: 400, sourceRate: 1, wind: 0.8, cloud: 0.5, hour: 9 }, needs: ['water', 'food', 'energy'],
     objectives: [
       { id: 'a', type: 'poweredFactories', n: 2 },
@@ -72,7 +72,7 @@ export const STAGES = [
     rewards: { types: [], tools: ['drain'] },
   },
   {
-    id: 's6', seed: 5150, difficulty: 3, par: [6, 4.5], stab: 70,
+    id: 's6', win: 136, seed: 5150, difficulty: 3, par: [8, 6.5], stab: 70,
     env: { funds: 9000, food: 500, sourceRate: 1, wind: 0.8, cloud: 0.5, hour: 9 }, needs: ['water', 'food', 'energy'],
     objectives: [
       { id: 'a', type: 'population', n: 150 },
@@ -86,7 +86,7 @@ export const STAGES = [
     rewards: { types: [], tools: [] },
   },
   {
-    id: 's7', seed: 12, difficulty: 4, par: [9, 7], stab: 60,
+    id: 's7', win: 152, seed: 12, difficulty: 4, par: [9, 7], stab: 60,
     env: { funds: 9000, food: 500, sourceRate: 1.15, wind: 0.8, cloud: 0.6, hour: 9 }, needs: ['water', 'food', 'energy'],
     events: [{ id: 'rain1', type: 'rain', at: 18, dur: 6, warn: 4 }, { id: 'storm1', type: 'storm', at: 40, dur: 5, warn: 5 }],
     objectives: [
@@ -99,7 +99,7 @@ export const STAGES = [
     rewards: { types: [], tools: [] },
   },
   {
-    id: 's8', seed: 13, difficulty: 4, par: [10, 8], stab: 65,
+    id: 's8', win: 168, seed: 13, difficulty: 4, par: [10, 8], stab: 65,
     env: { funds: 10000, food: 600, sourceRate: 0.9, wind: 0.8, cloud: 0.3, hour: 8 }, needs: ['water', 'food', 'energy'],
     events: [{ id: 'dry1', type: 'drought', at: 14, dur: 36, warn: 6 }],
     objectives: [
@@ -112,7 +112,7 @@ export const STAGES = [
     rewards: { types: [], tools: [] },
   },
   {
-    id: 's9', seed: 8080, difficulty: 5, par: [12, 9], stab: 70,
+    id: 's9', win: 0, seed: 8080, terrain: { wide: 0.8 }, difficulty: 5, par: [16, 12], stab: 70,
     env: { funds: 12000, food: 600, sourceRate: 1.05, wind: 0.8, cloud: 0.5, hour: 9 }, needs: ['water', 'food', 'energy'],
     events: [{ id: 'rain2', type: 'rain', at: 20, dur: 6, warn: 4 }, { id: 'dry2', type: 'drought', at: 52, dur: 24, warn: 6 }, { id: 'storm2', type: 'storm', at: 90, dur: 5, warn: 6 }],
     objectives: [

@@ -38,6 +38,60 @@ export class GameMode {
     if (m === 'campaign') this.enterCampaign(); else if (m === 'sandbox') this.mode = 'sandbox'; else this.showModeScreen();
   }
 
+  /** Start a stage with a loading screen: responds at once, shows real progress, ignores repeated taps, reports failure. */
+  async startStage(id) {
+    const c = this.campaign;
+    if (c.loading || this._ld) return false;
+    const ov = document.createElement('div'); ov.id = 'cmp-loading'; ov.setAttribute('role', 'status'); ov.setAttribute('aria-live', 'polite');
+    ov.innerHTML = `<div class="ld-card"><div class="ld-t">${t('load.title')}</div><div class="ld-s">${t(`st.${id}.name`)}</div>
+      <div class="ld-bar"><i></i></div><div class="ld-row"><span class="ld-step">${t('load.build')}</span><b class="ld-pct">0%</b></div></div>`;
+    document.body.appendChild(ov); this._ld = ov;
+    const bar = ov.querySelector('.ld-bar i'), pct = ov.querySelector('.ld-pct'), step = ov.querySelector('.ld-step');
+    const key = { build: 'load.build', water: 'load.water', finish: 'load.finish', done: 'load.finish' };
+    const onP = (f, ph) => { bar.style.transform = `scaleX(${f})`; pct.textContent = i18n.num(Math.round(f * 100)) + '%'; step.textContent = t(key[ph] || 'load.build'); };
+    try {
+      const ok = await c.startAsync(id, onP);
+      ov.remove(); this._ld = null;
+      if (ok) this.ui.toast(t('toast.stage', { x: t(`st.${id}.name`) }), 'ok');
+      return ok;
+    } catch (err) {
+      console.error('stage start failed', err);
+      ov.innerHTML = `<div class="ld-card"><div class="ld-t">${t('load.fail')}</div><div class="ld-row"><button class="btn primary" data-k="retry">${t('load.retry')}</button><button class="btn" data-k="back">${t('load.back')}</button></div></div>`;
+      ov.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-k]'); if (!b) return;
+        ov.remove(); this._ld = null;
+        if (b.dataset.k === 'retry') this.startStage(id); else { c.leave?.(); this._syncHud(); this.showStages(id); }
+      });
+      return false;
+    }
+  }
+
+  /** Workforce and money panel: live numbers from the economy snapshot, nothing is computed here. */
+  showWorkforce() {
+    if (this._wf) { this._wf.remove(); clearInterval(this._wfT); this._wf = null; return; }
+    const bg = document.createElement('div'); bg.className = 'modal-bg'; bg.id = 'wf-panel';
+    bg.innerHTML = '<div class="modal wfp" role="dialog" aria-modal="true"></div>';
+    this.ui.el.modal.appendChild(bg); this._wf = bg;
+    const box = bg.firstChild, n = (v) => i18n.num(Math.round(v)), f1 = (v) => i18n.num((+v).toFixed(1));
+    const render = () => {
+      const s = this.eco.s, W = s.wf; if (!W) return;
+      const roles = ['construction', 'farm', 'factory', 'shop', 'transport'].filter((r) => W.roles[r].slots > 0 || r === 'construction' || r === 'farm' || r === 'factory');
+      const rows = roles.map((r) => { const o = W.roles[r]; return `<tr><td>${t('wf.r.' + r)}</td><td>${n(o.slots)}</td><td>${n(o.filled)}</td><td>${o.slots ? n(o.prod * 100) + '%' : '-'}</td></tr>`; }).join('');
+      const sites = W.sites.map((x) => `<div class="wf-site"><span>${t('b.' + x.key)}</span><div class="pbar"><i style="width:${Math.round(x.p * 100)}%"></i></div><b>${n(x.p * 100)}%</b></div>`).join('') || `<p class="muted">${t('wf.nosites')}</p>`;
+      const line = (k, v, cls = '') => `<div class="${cls}"><span>${t(k)}</span><b>${v >= 0 ? '' : '-'}${f1(Math.abs(v))}</b></div>`;
+      box.innerHTML = `<h3>${t('wf.title')}</h3>
+        <div class="kvs"><div><span>${t('wf.pop')}</span><b>${n(s.pop)}</b></div><div><span>${t('wf.labour')}</span><b>${n(W.labour)}</b></div><div><span>${t('wf.employed')}</span><b>${n(W.employed)}</b></div>
+        <div><span>${t('wf.unemployed')}</span><b>${n(W.unemployed)}</b></div><div><span>${t('wf.jobsopen')}</span><b>${n(W.jobsOpen)}</b></div><div><span>${t('wf.wage')}</span><b><button data-wage="-" aria-label="-">−</button> ${f1(W.wageRate)} <button data-wage="+" aria-label="+">+</button></b></div></div>
+        <table class="wf-tab"><thead><tr><th>${t('wf.role')}</th><th>${t('wf.slots')}</th><th>${t('wf.filled')}</th><th>${t('wf.prod')}</th></tr></thead><tbody>${rows}</tbody></table>
+        <h4>${t('wf.sites')}</h4>${W.paused ? `<p class="warn">${t('wf.paused')}</p>` : ''}${sites}${W.contractors ? `<p class="muted">${t('wf.contractors')}: ${n(W.contractors)}</p>` : ''}
+        <h4>${t('wf.eco')}</h4><div class="kvs wf-eco">${line('wf.income', s.income)}${s.shopProfit !== undefined ? line('wf.shopinc', s.shopProfit) : ''}${line('wf.tax', s.tax)}${line('wf.upkeep', -s.upkeep)}${line('wf.wages', -(s.wages || 0))}${line('wf.net', s.net, 'net')}${line('wf.funds', this.eco.funds)}${line('wf.raw', this.eco.shops.raw)}${line('wf.goods', Object.values(this.eco.shops.goods).reduce((a,b)=>a+b,0))}</div>
+        <p class="muted">${t('wf.hint.short')}</p><div class="btn-row"><button class="btn primary" data-k="x">${t('wf.close')}</button></div>`;
+    };
+    const close = () => { clearInterval(this._wfT); bg.remove(); this._wf = null; };
+    bg.addEventListener('click', (e) => { const bt=e.target.closest('[data-wage]'); if(bt){ this.eco.wf.wage=Math.max(.1,Math.min(2,+(this.eco.wf.wage+(bt.dataset.wage==='+'?.1:-.1)).toFixed(2)));this.eco.refresh();render();return;} if (e.target === bg || e.target.closest('[data-k=x]')) close(); });
+    render(); this._wfT = setInterval(render, 1000);
+  }
+
   enterCampaign() {
     if (this.mode === 'sandbox' && this.save.slot === 'sandbox') this.save.save(true);   // flush the sandbox world first
     this.save.useSlot('campaign');
@@ -162,11 +216,11 @@ export class GameMode {
     else if (a === 'restart') {
       this._resume = null; const id = b.dataset.id;
       this.closeBriefing(); this.closeScreen();
-      if (this.campaign.start(id)) this.ui.toast(t('toast.stage', { x: t(`st.${id}.name`) }), 'ok');
+      this.startStage(id);
     }
     else if (a === 'bstart') {
       const id = this.briefId; this.closeBriefing(); this.closeScreen();
-      if (this.campaign.start(id)) this.ui.toast(t('toast.stage', { x: t(`st.${id}.name`) }), 'ok');
+      this.startStage(id);
     }
     else if (a === 'bback') this.closeBriefing();
   }
@@ -236,7 +290,7 @@ export class GameMode {
       <div class="glass evchip" id="ev-chip" hidden></div>
       <div class="glass tracker" id="tracker"><div class="th" data-a="tog"><b id="trk-title"></b><span class="pct" id="trk-pct"></span>▾</div>
         <div class="pbar" style="margin-top:6px"><i id="trk-bar"></i></div><div class="objs" id="trk-objs"></div><div class="hintbox" id="trk-hint" hidden></div></div>
-      <div class="actions"><button class="btn glass" data-a="stages">${icon('menu', 16)} ${t('camp.menu')}</button></div>`;
+      <div class="actions"><button class="btn glass" data-a="stages">${icon('menu', 16)} ${t('camp.menu')}</button><button class="btn glass" data-a="wf">${icon('users', 16)} <span class="wf-lbl">${t('wf.btn')}</span></button></div>`;
     this.app.appendChild(hud); this.hud = hud;
     const lang = document.createElement('button'); lang.id = 'btn-lang'; lang.className = 'icon-btn'; lang.title = t('ui.lang'); lang.setAttribute('aria-label', t('ui.lang'));
     lang.onclick = () => i18n.toggle();
@@ -249,6 +303,7 @@ export class GameMode {
       if (b.dataset.a === 'tog') $('#tracker').classList.toggle('collapsed');
       else if (b.dataset.a === 'restog') { const m = this.hud.classList.toggle('res-min'); try { localStorage.setItem('worldshift.terra.resmin', m ? '1' : '0'); } catch { /* ignore */ } this._renderHud(true); }
       else if (b.dataset.a === 'stages') this.showStages();
+      else if (b.dataset.a === 'wf') this.showWorkforce();
     });
     if (window.matchMedia?.('(max-width: 860px)').matches) $('#tracker').classList.add('collapsed');
     let rm = null; try { rm = localStorage.getItem('worldshift.terra.resmin'); } catch { /* ignore */ }
@@ -262,6 +317,7 @@ export class GameMode {
     this.modeBtn.textContent = this.mode === 'campaign' ? t('mode.campaign') : t('mode.sandbox');
     this.modeBtn.title = t('mode.switch');
     const act = this.hud.querySelector('.actions .btn'); if (act) act.innerHTML = `${icon('menu', 16)} ${t('camp.menu')}`;
+    const wl = this.hud.querySelector('.wf-lbl'); if (wl) wl.textContent = t('wf.btn');
     this._ev = null; this._lastObj = ''; this.ui.rebuildLang?.();
     if (this.briefId && !document.getElementById('cmp-brief')?.hidden) this.showBriefing(this.briefId);
     if (this.screen) { if (this._modeScreen && $('.mode-wrap', this.screen)) { this.showModeScreen(); } else if ($('#cmp-list')) { const id = this.selected, wasDetail = $('#cmp-body').classList.contains('detail'); const keep = this._resume; this.showStages(id); this._resume = keep; if (wasDetail) $('#cmp-body').classList.add('detail'); } }
@@ -375,8 +431,8 @@ export class GameMode {
     bg.addEventListener('click', (e) => {
       const b = e.target.closest('[data-r]'); if (!b) return;
       const a = b.dataset.r; bg.remove();
-      if (a === 'next') c.start(next.id);
-      else if (a === 'retry') c.restart();
+      if (a === 'next') this.startStage(next.id);
+      else if (a === 'retry') { const id = c.run?.stageId || r.stageId; c.run = null; this.startStage(id); }
       else if (a === 'menu') { c.leave(); this._syncHud(); this.showStages(r.stageId); }
       else if (a === 'keep') { this.sim.setRunning(true); this._renderHud(); }
     });

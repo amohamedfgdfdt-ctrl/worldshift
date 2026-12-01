@@ -1,4 +1,5 @@
 // Entry point: wires every system together and runs the frame loop.
+import './touch-assist.js';
 import { World } from './world.js';
 import { Simulation } from './simulation.js';
 import { Controls } from './controls.js';
@@ -16,6 +17,7 @@ import { GameMode } from './campaign-ui.js';
 import { i18n, t as trI } from './i18n.js';
 window.addEventListener('error', (e) => { if (!window.__err) window.__err = String(e.message || e.error && e.error.stack || e).slice(0, 200); });
 import { Tutorial } from './tutorial.js';
+import { MainMenu } from './main-menu.js';
 
 function webglOk() {
   try {
@@ -141,6 +143,7 @@ async function boot() {
     const limit = gfx.values.fpsLimit;
     const minDt = 1000 / limit;
     if (now - last < minDt - 2.5) return;
+    if (document.hidden || window.__menuHold || window.__loadHold) { last = now; return; }
     if (preview?.active) { last = now; preview.frame(); return; }
     const dt = Math.min(0.1, Math.max(0.0001, (now - last) / 1000));
     const raw = (now - last) / 1000;
@@ -262,12 +265,20 @@ async function boot() {
   const tutorial = new Tutorial({ ui, world, sim });
   ui.onTutorial = () => tutorial.start(true);
   window.TERRA.tutorial = tutorial;
+  let mainMenu = null;
   const isDebug = new URLSearchParams(location.search).has('sandbox');
   if (!isDebug) {
     const origEnterSandbox = gameMode.enterSandbox.bind(gameMode);
     gameMode.enterSandbox = () => { origEnterSandbox(); setTimeout(() => tutorial.maybeAutoStart(), 900); };
-    gameMode.boot();
-    if (gameMode.mode === 'sandbox') setTimeout(() => tutorial.maybeAutoStart(), 1200);
+    // main menu first; it opens the existing mode screen / saves. ?nomenu=1 restores the old direct boot.
+    if (new URLSearchParams(location.search).has('nomenu')) {
+      gameMode.boot();
+      if (gameMode.mode === 'sandbox') setTimeout(() => tutorial.maybeAutoStart(), 1200);
+    } else {
+      mainMenu = new MainMenu({ app: document.getElementById('app'), world, sim, save, gameMode, gfx, gfxUI, ui });
+      window.TERRA.mainMenu = mainMenu;
+      mainMenu.show();
+    }
   } else {
     gameMode.boot();
     if (new URLSearchParams(location.search).has('tut')) {
@@ -275,8 +286,20 @@ async function boot() {
       setTimeout(() => { tutorial.start(true); for (let k = 0; k < step; k++) tutorial.next(); }, 2500);
     }
   }
+  { const mb = document.getElementById('btn-menu'); if (mb) { mb.textContent = '\u2630'; mb.addEventListener('click', () => mainMenu?.show({ ingame: true })); if (!mainMenu) mb.hidden = true; } }
   if (gameMode.mode === 'sandbox') sim.events.setAutoEnabled(settings.get().disasters !== false);
   window.__terraReady = true;
+  // offline + faster second launch: versioned service worker (skipped on file:// and when ?nosw is set)
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !new URLSearchParams(location.search).has('nosw')) {
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      // a newer version that finished installing in an earlier visit takes over now, at launch, before any play state exists
+      if (reg.waiting && navigator.serviceWorker.controller) reg.waiting.postMessage('skip-waiting');
+      reg.addEventListener('updatefound', () => { /* the new version installs in the background and is used from the next launch */ });
+    }).catch(() => {});
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloaded || !window.__swHadController) return; reloaded = true; location.reload(); });
+    window.__swHadController = !!navigator.serviceWorker.controller;
+  }
 }
 
 boot().catch((e) => {

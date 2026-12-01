@@ -119,6 +119,13 @@ export class WaterSim {
     return moved;
   }
 
+  /** Rain: the same depth on every free cell (metres). Total volume = depth x map area. */
+  addRain(depth) {
+    const d = this.depth, o = this.obst;
+    for (let k = 0; k < d.length; k++) if (o[k] <= 0) d[k] += depth;
+    this.dirty = true;
+  }
+
   depthAt(x, z) {
     let gx = (x + HALF) / CELL, gz = (z + HALF) / CELL;
     gx = Math.min(N - 1e-6, Math.max(0, gx)); gz = Math.min(N - 1e-6, Math.max(0, gz));
@@ -452,6 +459,10 @@ void main() {
     shore = smoothstep(0.10, 0.012, dep) * (0.16 + 0.4 * fn);
     // foam reserved for genuinely fast water (rapids), not every river reach
     rapid = smoothstep(2.8, 5.5, speed) * fn * fn2 * 1.5;
+    // cascades / small waterfalls: steep water surface turns to streaming white water
+    float steep = smoothstep(0.06, 0.26, 1.0 - Nb.y);
+    float streak = texture2D(uFoamTex, vec2(vWPos.x * 0.21 + vWPos.z * 0.17, (vWPos.x - vWPos.z) * 0.06 + uTime * 0.9)).r;
+    rapid += steep * (0.55 + 0.9 * streak) * smoothstep(0.03, 0.25, dep);
     if (uQ > 1.5) rapid += min(vFoam, 0.85) * (0.3 + 0.8 * fn * fn2) * smoothstep(0.02, 0.3, dep);
   } else {
     shore = smoothstep(0.08, 0.008, dep) * 0.4;
@@ -484,6 +495,7 @@ export class WaterMesh {
     this.dep = new Float32Array(n);
     this.flow = new Float32Array(n * 2);
     this.foam = new Float32Array(n);
+    this.rockFoam = new Float32Array(n);   // Phase 5: static foam seeds where boulders break the surface (visual only)
     this._skip = 0;
     this.quality = 2; this.reflQ = 0;
     this.reflRT = null;
@@ -608,6 +620,18 @@ export class WaterMesh {
   }
 
   /** Copy simulation state into the vertex buffers (only when dirty). */
+  setRockFoam(points) {
+    this.rockFoam.fill(0);
+    for (const [x, z] of points) {
+      const gx = (x + HALF) / CELL, gz = (z + HALF) / CELL, i0 = Math.floor(gx), j0 = Math.floor(gz);
+      for (let dj = 0; dj <= 1; dj++) for (let di = 0; di <= 1; di++) {
+        const i = i0 + di, j = j0 + dj; if (i < 0 || j < 0 || i >= VERTS || j >= VERTS) continue;
+        const w = (1 - Math.abs(gx - i)) * (1 - Math.abs(gz - j));
+        const k = j * VERTS + i; this.rockFoam[k] = Math.min(0.9, this.rockFoam[k] + w * 0.9);
+      }
+    }
+  }
+
   update(force = false) {
     const sim = this.sim;
     if (!sim.dirty && !force) return false;
@@ -635,6 +659,7 @@ export class WaterMesh {
           const gr = Math.abs(d[k + 1] - d[k - 1]) + Math.abs(d[k + n] - d[k - n]) + Math.abs(h[k + 1] - h[k - 1]) * 0.25 + Math.abs(h[k + n] - h[k - n]) * 0.25;
           t = Math.min(1, sp * gr * 0.45) * (sp > 0.5 ? 1 : 0);
         }
+        if (di > 0.01 && this.rockFoam[k] > 0) t = Math.max(t, this.rockFoam[k] * (0.55 + 0.45 * Math.min(1, Math.hypot(vx[k], vz[k]) * 0.8)));
         const v = fo[k] * 0.93;
         fo[k] = t > v ? t : v;
       }

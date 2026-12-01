@@ -76,23 +76,35 @@ export class Campaign extends Emitter {
 
   /** Begin a stage from scratch: new world from the stage seed, stage environment, fresh economy. */
   start(stageId) {
+    const p = this._begin(stageId); if (!p) return false;
+    for (let k = 0; k < p.steps; k++) this.world.water.step(1, true);
+    return this._launch(stageId);
+  }
+
+  /** Loading steps shown by the UI: 1 build the world, 2 settle the river (the long one), 3 finish. */
+  _begin(stageId) {
     const st = this.stage(stageId);
-    if (!st || !this.isUnlocked(stageId)) return false;
+    if (!st || !this.isUnlocked(stageId)) return null;
     const w = this.world, sim = this.sim, e = st.env;
     this.tools.setMode('select');
     this.events.clear();
-    w.build(st.seed);
+    w.build(st.seed, st.terrain || null);
+    w.buildings.setWindow(st.win);
     const wp = w.water.params;
     wp.flowSpeed = 1; wp.sourceRate = e.sourceRate; wp.sourcesEnabled = true;
     sim.minutes = e.hour * 60; sim.animTime = 0; sim.dayCycle = true;
     sim.setRunning(true); sim.setSpeed(1);
     this.save.settings.apply({ wind: e.wind, cloud: e.cloud, save: false });
     // let the river reach its resting level first, so the shore does not move under the player's first buildings
-    for (let k = 0, n = Math.round(18 * 60 / GAME_MIN_PER_SEC * STEPS_PER_SEC); k < n; k++) w.water.step(1, true);
+    return { st, steps: Math.round(18 * 60 / GAME_MIN_PER_SEC * STEPS_PER_SEC) };
+  }
+
+  _launch(stageId) {
+    const st = this.stage(stageId), w = this.world, e = st.env;
     this.economy.enforce = true;
     this.economy.needs = new Set(st.needs);
     this.economy.reset({ funds: e.funds, food: e.food });
-    this.run = { stageId, status: 'playing', elapsedGh: 0, done: {}, timers: {}, fired: [], warned: [], evFlood: {}, evAtEnd: {}, failTimer: 0, everPop: false };
+    this.run = { stageId, status: 'playing', elapsedGh: 0, done: {}, timers: {}, fired: [], warned: [], evAtEnd: {}, evFlood: {}, failTimer: 0, everPop: false };
     this.sourcesAtStart = w.water.sources.length;
     this.acc = 0;
     this._setMode('campaign');
@@ -102,11 +114,46 @@ export class Campaign extends Emitter {
     return true;
   }
 
+  /**
+   * Same result as start(), but the long river settle runs in short slices between frames so the page stays responsive,
+   * and onProgress(fraction, phase) reports real work done (water steps completed / total).
+   * Resolves true when the stage is running, false if it is locked/unknown; rejects on failure. A second call while one is
+   * running is ignored (resolves false).
+   */
+  async startAsync(stageId, onProgress = () => {}, sliceMs = 24) {
+    if (this._loading) return false;
+    this._loading = true; window.__loadHold = true;   // the loading screen covers the scene: skip scene rendering meanwhile
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    try {
+      onProgress(0, 'build'); await tick();
+      const sim = this.sim; const wasRunning = sim.running;
+      const p = this._begin(stageId);
+      if (!p) { onProgress(1, 'done'); return false; }
+      sim.setRunning(false);
+      const w = this.world.water;
+      let done = 0;
+      while (done < p.steps) {
+        const t0 = performance.now();
+        do { w.step(1, true); done++; } while (done < p.steps && performance.now() - t0 < sliceMs);
+        onProgress(0.05 + 0.9 * done / p.steps, 'water');
+        await tick();
+      }
+      onProgress(0.97, 'finish'); await tick();
+      sim.setRunning(true);
+      const ok = this._launch(stageId);
+      onProgress(1, 'done');
+      return ok;
+    } finally { this._loading = false; window.__loadHold = false; }
+  }
+
+  get loading() { return !!this._loading; }
+
   restart() { const id = this.run?.stageId; if (id) { this.run = null; this.start(id); } }
 
   /** Leave the run (kept in the campaign slot so the player can continue later). */
   leave() {
     if (this.run) this.save.save(true);
+    this.world.buildings.setWindow(0);
     this.economy.enforce = false;
     this.events.stop(false);
     this.run = null;
@@ -313,13 +360,14 @@ export class Campaign extends Emitter {
   serializeRun() {
     if (!this.run) return null;
     const r = this.run;
-    return { stageId: r.stageId, status: r.status, elapsedGh: r.elapsedGh, done: r.done, timers: r.timers, fired: r.fired, warned: r.warned, evFlood: r.evFlood, evAtEnd: r.evAtEnd, failTimer: r.failTimer, everPop: r.everPop, sources0: this.sourcesAtStart, result: r.result || null };
+    return { stageId: r.stageId, status: r.status, elapsedGh: r.elapsedGh, done: r.done, timers: r.timers, fired: r.fired, warned: r.warned, evFlood: r.evFlood, evAtEnd: r.evAtEnd, failTimer: r.failTimer, everPop: r.everPop, sources0: this.sourcesAtStart, win: this.world.buildings.win ? this.world.buildings.win.size : 0, result: r.result || null };
   }
   loadRun(d, ecoData, evData) {
     const st = d && this.stage(d.stageId);
     if (!st) return false;
     this.run = { stageId: d.stageId, status: d.status || 'playing', elapsedGh: d.elapsedGh || 0, done: d.done || {}, timers: d.timers || {}, fired: d.fired || [], warned: d.warned || [], evFlood: d.evFlood || {}, evAtEnd: d.evAtEnd || {}, failTimer: d.failTimer || 0, everPop: !!d.everPop, result: d.result || undefined };
     this.sourcesAtStart = d.sources0 || 1;
+    this.world.buildings.setWindow(d.win || 0);   // saves without a window (older versions) open with the whole world
     this.economy.enforce = true;
     this.economy.needs = new Set(st.needs);
     if (ecoData) this.economy.load(ecoData);

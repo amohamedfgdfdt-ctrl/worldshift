@@ -1,0 +1,33 @@
+/* Landscape phones (short viewport): the world stays visible.
+   Categories become a slim icon rail on the left, the time bar a compact pill at the bottom,
+   the stage HUD a narrow card. Presentation only. */
+@media (orientation: landscape) and (max-height: 520px) {
+  #topbar { top: calc(4px + var(--sat)); left: calc(4px + var(--sal)); right: calc(4px + var(--sar)); height: 38px; padding: 0 4px 0 10px; gap: 6px; }
+  #topbar .icon-btn { width: 30px; height: 30px; }
+  .logo-sub { display: none; }
+  #rail { left: calc(4px + var(--sal)); right: auto; top: calc(48px + var(--sat)); bottom: auto; width: 46px; max-height: calc(100vh - 100px - var(--sat) - var(--sab)); overflow-y: auto; flex-direction: column; justify-content: flex-start; padding: 3px; gap: 2px; animation: none; scrollbar-width: none; }
+  #rail::-webkit-scrollbar { display: none; }
+  .rail-btn { flex: 0 0 auto; min-height: 40px; padding: 4px 0; }
+  .rail-btn span { display: none; }
+  #simbar { left: calc(56px + var(--sal)); right: auto; bottom: calc(4px + var(--sab)); transform: none; width: auto; height: 40px; gap: 8px; padding: 0 8px; animation: none; }
+  #simbar .clock small { display: none; }
+  #camtools { right: calc(4px + var(--sar)); top: calc(48px + var(--sat)); gap: 3px; }
+  .cam-btn { width: 32px; height: 32px; border-radius: 10px; }
+  #panel, #info { left: calc(56px + var(--sal)); right: calc(44px + var(--sar)); top: auto; bottom: calc(48px + var(--sab)); width: auto; max-height: calc(100vh - 100px - var(--sat) - var(--sab)); }
+  #actionbar { bottom: calc(48px + var(--sab)); }
+  #toasts { bottom: calc(52px + var(--sab)); }
+  #hint { top: calc(46px + var(--sat)); }
+  #fps-hud { bottom: calc(48px + env(safe-area-inset-bottom, 0px)); }
+  #cmp-hud { top: calc(46px + var(--sat)); inset-inline-start: calc(56px + var(--sal)); inset-inline-end: auto; width: min(250px, 38vw); gap: 4px; }
+  [dir="rtl"] #cmp-hud { inset-inline-start: calc(44px + var(--sar)); inset-inline-end: auto; }
+  #cmp-hud .res-row { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; padding: 4px 26px 4px 4px; }
+  #cmp-hud .res small, #cmp-hud .res .bar, #cmp-hud .res .rl { display: none; }
+  #cmp-hud .res b { font-size: 11px; }
+  #cmp-hud .tracker { padding: 5px 8px; }
+  #cmp-hud .tracker .objs { max-height: 28vh; overflow: auto; }
+  #cmp-hud .actions .btn { padding: 4px 8px; font-size: 11px; }
+  .chip .lbl { display: none; }
+  #topbar .brand .logo-text { letter-spacing: .08em; }
+  #cmp-hud .tracker .hintbox { display: none; }
+  #cmp-hud .tracker .objs { max-height: 20vh; }
+}

@@ -461,3 +461,22 @@ input[type=range]:active::-webkit-slider-thumb { box-shadow: none; }
 .sb-flash.go { animation: sbflash .7s ease-out; }
 @keyframes sbflash { 0% { opacity: 0 } 6% { opacity: .38 } 14% { opacity: .08 } 22% { opacity: .3 } 100% { opacity: 0 } }
 .sb-haze { position: fixed; inset: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity 3s; background: radial-gradient(ellipse at 50% 100%, rgba(214,160,90,.16), rgba(214,160,90,.05) 60%, transparent); }
+
+/* immediate pressed feedback for touch (set by touch-assist.js on pointerdown) */
+button.pressed, .btn.pressed, .rail-btn.pressed, .mm-btn.pressed, .mm-slot.pressed, .stage-card.pressed { transform: scale(.96); filter: brightness(1.2); transition: none; }
+
+/* while a finger moves the camera, the HUD ignores touches so nothing is pressed by accident */
+body.cam-moving #topbar, body.cam-moving #rail, body.cam-moving #simbar, body.cam-moving #camtools, body.cam-moving #cmp-hud, body.cam-moving #panel, body.cam-moving #info { pointer-events: none; }
+
+/* shop price control in the info panel */
+.shop-price button { width: 28px; height: 28px; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06); color: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+.shop-price button:active { transform: scale(.94); }
+/* Long commercial records stay inside the usable viewport. */
+#info { max-height: calc(100dvh - 156px - var(--sat) - var(--sab)); overflow-y: auto; overscroll-behavior: contain; }
+#info .kv { gap: 10px; align-items: center; }
+#info .kv > span:first-child { flex: 0 0 43%; }
+#info .kv > b { min-width: 0; text-align: end; overflow-wrap: anywhere; }
+.shop-price { display: inline-flex; align-items: center; gap: 6px; direction: ltr; }
+@media (max-width: 680px) { #info { max-height: 46dvh; } }
+.shop-products { display:flex; gap:6px; margin:8px 0; }
+.shop-products img { width:54px; height:54px; object-fit:contain; border-radius:8px; }

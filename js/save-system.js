@@ -1,5 +1,5 @@
 // LocalStorage persistence: auto-save, Save / Load / New World.
-import { SAVE_KEY, SAVE_VERSION, CAMPAIGN_SAVE_KEY } from './config.js';
+import { SAVE_KEY, SAVE_VERSION, CAMPAIGN_SAVE_KEY, N, WORLD_N_LEGACY } from './config.js';
 import { Emitter } from './utils.js';
 
 export class SaveSystem extends Emitter {
@@ -38,7 +38,10 @@ export class SaveSystem extends Emitter {
       v: SAVE_VERSION,
       savedAt: Date.now(),
       seed: w.seed,
+      terrainOpts: w.terrainOpts || null,
+      n: N,                      // grid size this world was built at (saves without it are 128)
       sim: this.sim.serialize(),
+      economy: this.sim.economy?.serialize(),
       water: {
         rle: water.encode(),
         flowSpeed: water.params.flowSpeed,
@@ -54,6 +57,8 @@ export class SaveSystem extends Emitter {
   buildingsData() { return this.world.buildings.serialize(); }
 
   save(auto = false) {
+    if (SaveSystem.blockWrites) return false;
+    if (typeof window !== 'undefined' && window.__menuHold) return false;   // main menu open: nothing is written
     if (this.slot === 'campaign' && !(this.hooks && this.hooks.active())) return false;   // never write a run-less campaign slot
     try {
       localStorage.setItem(this.key, JSON.stringify(this.collect()));
@@ -79,10 +84,22 @@ export class SaveSystem extends Emitter {
   load() {
     const d = this.readRaw();
     if (!d) return false;
+    const dn = d.n || WORLD_N_LEGACY;
+    if (dn !== N) {   // the world was saved at another size: reopen the page at that size, the stored save is never touched
+      SaveSystem.blockWrites = true;     // nothing may overwrite the save while the page is switching size
+      try {
+        if (sessionStorage.getItem('worldshift.worldNTried') !== String(dn)) {
+          sessionStorage.setItem('worldshift.worldN', String(dn)); sessionStorage.setItem('worldshift.worldNTried', String(dn));
+          location.reload();
+        }
+      } catch (e) { /* storage unavailable: saves stay protected */ }
+      return true;
+    }
+    try { sessionStorage.removeItem('worldshift.worldNTried'); } catch (e) { /* ignore */ }
     try {
       const w = this.world;
       this.tools.setMode('select');
-      w.build(d.seed);
+      w.build(d.seed, d.terrainOpts || null);
       w.buildings.load(d.world || {});
       w.water.params.flowSpeed = d.water?.flowSpeed ?? 1;
       w.water.params.sourceRate = d.water?.sourceRate ?? 1;
@@ -92,6 +109,7 @@ export class SaveSystem extends Emitter {
       this.sim.load(d.sim || {});
       this.settings.apply({ ...(d.settings || {}), save: false });
       if (this.slot === 'campaign' && this.hooks) this.hooks.apply(d);
+      else if(this.sim.economy) this.sim.economy.load(d.economy || {});
       w.refreshWaterTexture(); w.refreshCellTexture(); w.waterMesh.update(true);
       this.emit('loaded', d);
       return true;

@@ -62,10 +62,19 @@ export class BuildingSystem extends Emitter {
     scene.add(this.group);
 
     this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.0 });
+    // Shared world-space surface grain: keeps the chosen building colours and
+    // avoids stretched wall UVs. One extra photo-detail sample, Medium+ only.
+    this.surfaceDetail = { value: 0 };
+    this.surfaceTexture = { value: null };
+    this.mat.onBeforeCompile = shader => {
+      shader.uniforms.uBuildingDetail=this.surfaceDetail;shader.uniforms.uBuildingGrain=this.surfaceTexture;
+      shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vBuildingP;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvec4 bwp=vec4(transformed,1.0);\n#ifdef USE_INSTANCING\nbwp=instanceMatrix*bwp;\n#endif\nvBuildingP=(modelMatrix*bwp).xyz;');
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vBuildingP;uniform float uBuildingDetail;uniform sampler2D uBuildingGrain;').replace('#include <color_fragment>', '#include <color_fragment>\nif(uBuildingDetail>0.5){float gr=texture2D(uBuildingGrain,vec2(vBuildingP.x+vBuildingP.z*.37,vBuildingP.y)*.43).r;diffuseColor.rgb*=.91+.18*gr;}');
+    };
     this.sets = {};
     for (const t of Object.values(TYPES)) {
       if (t.special) continue;
-      const mat = t.key === 'tree' ? windMaterial : this.mat;
+      const mat = t.kind === 'tree' ? windMaterial : this.mat;
       this.sets[t.key] = new InstanceSet(getGeometry(t.key), mat, t.cap || 100, { name: 'b-' + t.key });
       this.group.add(this.sets[t.key].mesh);
     }
@@ -151,6 +160,15 @@ export class BuildingSystem extends Emitter {
   }
 
   // ------------------------------------------------------------ queries
+  /** Campaign build window: playable cells [c0, c1) on both axes (null = the whole world). Visual terrain and water stay full size. */
+  setWindow(size) {
+    if (!size || size >= N - 2) this.win = null;
+    else { const c0 = Math.floor((N - size) / 2); this.win = { c0, c1: c0 + size, size }; }
+    this.onWindow?.(this.win);
+  }
+  _lo() { return this.win ? this.win.c0 : 1; }
+  _hi() { return this.win ? this.win.c1 : N - 1; }
+
   inBounds(cx, cz) { return cx >= 0 && cz >= 0 && cx < N && cz < N; }
   occAt(cx, cz) { return this.inBounds(cx, cz) ? this.occ[cz * N + cx] : 1; }
 
@@ -160,7 +178,7 @@ export class BuildingSystem extends Emitter {
     const { w, d } = footprintSize(t, rot);
     const res = { ok: false, reason: '', w, d, cx, cz, rot, key };
     res.x = cellX(cx) + (w * CELL) / 2; res.z = cellX(cz) + (d * CELL) / 2;
-    if (cx < 1 || cz < 1 || cx + w > N - 1 || cz + d > N - 1) { res.reason = 'Outside the buildable area'; return res; }
+    if (cx < this._lo() || cz < this._lo() || cx + w > this._hi() || cz + d > this._hi()) { res.reason = 'Outside the buildable area'; return res; }
     const cells = [];
     let blocked = 0;
     for (let j = cz; j < cz + d; j++) for (let i = cx; i < cx + w; i++) {
@@ -191,7 +209,7 @@ export class BuildingSystem extends Emitter {
 
   evaluateRoad(cx, cz) {
     const res = { ok: false, reason: '', cx, cz };
-    if (cx < 1 || cz < 1 || cx > N - 2 || cz > N - 2) { res.reason = 'Outside the buildable area'; return res; }
+    if (cx < this._lo() || cz < this._lo() || cx > this._hi() - 1 || cz > this._hi() - 1) { res.reason = 'Outside the buildable area'; return res; }
     const o = this.occ[cz * N + cx];
     if (o > 0) { res.reason = 'Space is occupied'; return res; }
     if (o < 0) { res.reason = 'Road already here'; res.exists = true; return res; }
@@ -211,6 +229,7 @@ export class BuildingSystem extends Emitter {
   evaluateSource(i, j) {
     const res = { ok: false, reason: '', i, j };
     if (i < 1 || j < 1 || i > N - 1 || j > N - 1) { res.reason = 'Outside the world'; return res; }
+    if (this.win && (i < this.win.c0 || j < this.win.c0 || i > this.win.c1 || j > this.win.c1)) { res.reason = 'Outside the buildable area'; return res; }
     const k = j * VERTS + i;
     if (this.water.obst[k] > 0) { res.reason = 'Space is occupied'; return res; }
     for (const s of this.water.sources) if (Math.abs(s.i - i) < 2 && Math.abs(s.j - j) < 2) { res.reason = 'Another source is too close'; return res; }
@@ -220,6 +239,15 @@ export class BuildingSystem extends Emitter {
   }
 
   // ------------------------------------------------------------ buildings
+  /** construction: the building rises as the crew works on it */
+  showProgress(b) { this.sets[b.key].setMatrix(b.id, this._compose(b, 0.12 + 0.88 * Math.min(1, b.state.build ?? 1))); }
+  finishBuild(b) {
+    b.state.build = 1;
+    this.sets[b.key].setMatrix(b.id, this._compose(b));
+    this.anims.push({ id: b.id, t0: this.time, dur: 0.35, kind: 'pop' });
+    this.emit('change', { type: 'built', id: b.id });
+  }
+
   _compose(b, sy = 1, lift = 0) {
     this._q.setFromAxisAngle(this._up, (b.rot * Math.PI) / 2);
     this._v.set(b.x, b.y + lift, b.z);
@@ -240,11 +268,11 @@ export class BuildingSystem extends Emitter {
     const b = {
       id, key, cx, cz, rot, w: ev.w, d: ev.d, x: ev.x, y: ev.y, z: ev.z,
       depth: ev.foundationDepth, seed,
-      state: { residents: opts.residents || 0, stored: opts.stored || 0, moveTimer: 0 },
+      state: { residents: opts.residents || 0, stored: opts.stored || 0, moveTimer: 0, build: opts.build ?? (this.constructionOn && t.kind !== 'tree' && !opts.silent ? 0 : 1) },
     };
     this.buildings.set(id, b);
     const set = this.sets[key];
-    if (set.add(id, this._compose(b), tintFor(t, seed)) < 0) { this.buildings.delete(id); return { ok: false, reason: 'Limit reached for this building' }; }
+    if (set.add(id, this._compose(b, b.state.build < 1 ? 0.12 + 0.88 * b.state.build : 1), tintFor(t, seed)) < 0) { this.buildings.delete(id); return { ok: false, reason: 'Limit reached for this building' }; }
 
     if (t.foundation !== false) {
       this._q.identity();
@@ -261,7 +289,7 @@ export class BuildingSystem extends Emitter {
     this.vegetation.clearArea(cellX(cx) - 1.5, cellX(cz) - 1.5, cellX(cx) + b.w * CELL + 1.5, cellX(cz) + b.d * CELL + 1.5);
 
     if (!opts.silent) {
-      this.anims.push({ id, t0: this.time, dur: 0.5, kind: 'place' });
+      if (b.state.build >= 1) this.anims.push({ id, t0: this.time, dur: 0.5, kind: 'place' });
       this.spawnFx(b.x, b.y, b.z, Math.max(b.w, b.d) * CELL * 0.62);
     }
     this.emit('change', { type: 'place', id });
@@ -941,7 +969,7 @@ export class BuildingSystem extends Emitter {
     return { label: 'None nearby', dist: best };
   }
   population() { let p = 0; for (const b of this.buildings.values()) p += b.state.residents; return p; }
-  structureCount() { let c = 0; for (const b of this.buildings.values()) if (b.key !== 'tree') c++; return c; }
+  structureCount() { let c = 0; for (const b of this.buildings.values()) if (TYPES[b.key]?.kind !== 'tree') c++; return c; }
   countOf(key) { let c = 0; for (const b of this.buildings.values()) if (b.key === key) c++; return c; }
 
   // ------------------------------------------------------------ animation
@@ -990,6 +1018,7 @@ export class BuildingSystem extends Emitter {
 
   // ------------------------------------------------------------ persistence
   clearAll() {
+    this.win = null; this.onWindow?.(null);
     for (const id of [...this.buildings.keys()]) this.remove(id);
     for (const idx of [...this.roads]) { this.occ[idx] = 0; }
     this.roads.clear(); this.bridges.clear(); this.ramps.clear(); this.roadY.fill(0); this.net.clear(); this._roadDirty = true;
@@ -1006,7 +1035,7 @@ export class BuildingSystem extends Emitter {
     const buildings = [];
     for (const b of this.buildings.values()) {
       const sink = b.sinkId ? this.water.sinks.find((s) => s.id === b.sinkId) : null;
-      buildings.push({ k: b.key, cx: b.cx, cz: b.cz, r: b.rot, s: b.seed, res: b.state.residents, st: sink ? Math.round(sink.stored) : 0 });
+      buildings.push({ k: b.key, cx: b.cx, cz: b.cz, r: b.rot, s: b.seed, ...(b.state.shop ? { shop: { ...b.state.shop } } : {}), ...(b.state.crop ? { crop: { ...b.state.crop } } : {}), res: b.state.residents, st: sink ? Math.round(sink.stored) : 0, ...((b.state.build ?? 1) < 1 ? { bp: +b.state.build.toFixed(3) } : {}) });
     }
     return {
       buildings,
@@ -1026,7 +1055,9 @@ export class BuildingSystem extends Emitter {
     this.net.build();
     for (const b of data.buildings || []) {
       if (!TYPES[b.k]) continue;
-      this.place(b.k, b.cx, b.cz, b.r || 0, { silent: true, force: true, seed: b.s, residents: b.res || 0, stored: b.st || 0 });
+      const result = this.place(b.k, b.cx, b.cz, b.r || 0, { silent: true, force: true, seed: b.s, residents: b.res || 0, stored: b.st || 0, build: b.bp ?? 1 });
+      if (result.ok && b.shop && typeof b.shop === 'object') result.building.state.shop = { ...b.shop };
+      if (result.ok && b.crop && typeof b.crop === 'object') result.building.state.crop = { ...b.crop };
     }
     for (const s of data.sources || []) this.placeSource(s.i, s.j, s.rate, 2000 + this.markers.count);
     this.emit('change', { type: 'load' });

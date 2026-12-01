@@ -1,9 +1,10 @@
 // The World owns the renderer, scene and every world-space system, and knows
 // how to (re)generate a world from a seed.
 import * as THREE from '../vendor/three.module.min.js';
-import { N, VERTS, HALF, CELL, DEFAULT_SEED, isTouchDevice } from './config.js';
+import { N, VERTS, HALF, SIZE, CELL, DEFAULT_SEED, isTouchDevice } from './config.js';
 import { HeightField, TerrainMesh } from './terrain.js';
 import { WorldBoundary } from './boundary.js';
+import { BuildWindowMarker } from './build-window.js';
 import { WaterSim, WaterMesh } from './water-system.js';
 import { createTextures } from './textures.js';
 import { Environment } from './sky.js';
@@ -13,8 +14,11 @@ import { BuildingSystem } from './building-system.js';
 import { Emitter } from './utils.js';
 import { updateAtmosphere } from './atmosphere.js';
 import { Rain } from './rain.js';
+import { SourceMarkers } from './source-markers.js';
 import { Life } from './life.js';
 import { Traffic } from './traffic.js';
+import { ShopProps } from './shop-props.js';
+import { WorkCrew } from './work-crew.js';
 import { NightLights } from './night-lights.js';
 import { RenderPipeline } from './pipeline.js';
 import { Particles } from './particles.js';
@@ -66,6 +70,7 @@ export class World extends Emitter {
     this.scene.add(this.waterMesh.mesh);
 
     this.boundary = new WorldBoundary(this.scene, this.field, this.textures);
+    this.buildWindow = new BuildWindowMarker(this.scene, this.field);
     this.env = new Environment(this.scene, { cloudOctaves: isTouchDevice ? 3 : 4, shadowSize: QUALITY[this.quality].shadow || 1024 });
     this._loadHDRI();
     this.rig = new CameraRig(canvas.clientWidth / Math.max(1, canvas.clientHeight), this.field);
@@ -76,10 +81,14 @@ export class World extends Emitter {
       scene: this.scene, field: this.field, water: this.water, vegetation: this.vegetation,
       windMaterial: this.vegetation.windMat,
     });
+    this.buildings.onWindow = (w) => this.buildWindow.set(w);
     this.nightLights = new NightLights(this.scene, this.buildings);
     this.rain = new Rain(this.scene);
+    this.sourceMarkers = new SourceMarkers(this.scene, this.water, this.field);
     this.life = new Life(this);
     this.traffic = new Traffic(this);
+    this.shopProps = new ShopProps(this);
+    this.workCrew = new WorkCrew(this);
 
     // data textures read by the terrain shader
     this.cellData = new Uint8Array(N * N * 4);
@@ -96,7 +105,7 @@ export class World extends Emitter {
     this.cloud = 0.45;
     this.particles = new Particles(this.scene, this);
     this.applyGraphics(this.gfx);
-    this._frames = 0;
+    this._frames = 0; this._shStatic = 0; this._shSig = "";
   }
 
   /** Image-based lighting from a real sky (Poly Haven CC0 HDRI). Loads async;
@@ -115,11 +124,12 @@ export class World extends Emitter {
   }
 
   /** (Re)generate a whole world from a seed. Buildings are removed. */
-  build(seed = this.seed) {
+  build(seed = this.seed, terrainOpts = null) {
     this.seed = seed >>> 0;
+    this.terrainOpts = terrainOpts || null;
     this.buildings.clearAll();
     this.traffic?.clear();
-    this.field.generate(this.seed);
+    this.field.generate(this.seed, this.terrainOpts);
     this.terrain.refresh();
     this.boundary.refresh();
     this.water.syncGround();
@@ -130,6 +140,8 @@ export class World extends Emitter {
       if (i < 0 || j < 0 || i >= VERTS || j >= VERTS) return 0;
       return f.initialWater[j * VERTS + i];
     });
+    const fallPts = []; for (const fl of (f.falls || [])) { const ru = f.river.riverU(fl.v), hw = f.river.halfW(fl.v); for (let a = -1; a <= 1.001; a += 0.25) for (let d = 0; d < 5; d++) fallPts.push([ru * SIZE - HALF + a * hw * 0.9, fl.v * SIZE - HALF + d * CELL * 0.8]); }
+    this.waterMesh.setRockFoam(fallPts.concat(this.vegetation.items.filter((it) => it.key === 'rock' && f.initialWater[Math.round((it.z + HALF) / CELL) * VERTS + Math.round((it.x + HALF) / CELL)] > 0).map((it) => [it.x, it.z])));
     this.buildings.placeSource(f.riverSource.i, f.riverSource.j, 8, 1);
     this.buildings.recalcBridges();
     this.rig.reset(true);
@@ -259,13 +271,32 @@ export class World extends Emitter {
     this.cellTex.needsUpdate = true;
   }
 
+  /** Shadow map: refresh every 2nd frame when sun, camera and casters are unchanged; at once on any change. */
+  _shadowThrottle() {
+    const r = this.renderer, L = this.env.sun, cam = this.rig.camera;
+    if (!r.shadowMap.enabled || !L) { return; }
+    let v = 0;
+    for (const st of Object.values(this.buildings.sets)) v += st.mesh.instanceMatrix.version + (st.mesh.count || 0);
+    v += this.terrain.geometry.attributes.position.version * 7;
+    const q = (x) => Math.round(x * 4);
+    const sig = [q(L.position.x), q(L.position.y), q(L.position.z), q(cam.position.x), q(cam.position.y), q(cam.position.z),
+      q(cam.quaternion.x * 50), q(cam.quaternion.y * 50), q(cam.rotation.z * 50), v, r.shadowMap.type, this.gfx.shadowRes].join(',');
+    const changed = sig !== this._shSig;
+    this._shSig = sig;
+    this._shStatic = changed ? 0 : this._shStatic + 1;
+    const upd = changed || (this._shStatic & 1) === 1 || this._shStatic < 3;
+    r.shadowMap.autoUpdate = upd;
+    this.shadowStats = this.shadowStats || { frames: 0, updates: 0 };
+    this.shadowStats.frames++; if (upd) this.shadowStats.updates++;
+  }
+
   frame(dt, sim) {
     this.rig.update(dt, this.viewH);
     const hour = sim.hour;
     // active disasters modulate the sky: rain/storm darken it, drought clears it
     const ev = sim.events?.active;
     let cloud = this.cloud;
-    if (ev) cloud = ev.type === 'drought' ? Math.min(cloud, 0.12) : Math.max(cloud, ev.type === 'storm' ? 0.95 : 0.8);
+    if (ev) cloud = ev.type === 'drought' ? Math.min(cloud, 0.12) : Math.max(cloud, ev.type === 'storm' || ev.type === 'flood' ? 0.97 : 0.8);
     this.env.update(hour, this.rig.cur.target, sim.animTime, cloud);
     this.env.followCamera(this.rig.camera);
     this.env.applyToWater(this.waterMesh.uniforms);
@@ -275,6 +306,9 @@ export class World extends Emitter {
       this.waterMesh.update();
       if ((this._frames & 1) === 0) this.refreshWaterTexture();
     }
+    this.sourceMarkers.update(sim.animTime);
+    this.buildings.surfaceDetail.value=this.gfx.textureQuality;
+    this.buildings.surfaceTexture.value=this.terrain.textures.detail;
     this.buildings.update(dt);
     this.nightLights.update(this.env.state.nightAmt);
     this._frames++;
@@ -283,16 +317,19 @@ export class World extends Emitter {
     this._frustum.setFromProjectionMatrix(this._pv);
     this.vegetation.updateLod(this.rig.camera.position, this._frustum);
     for (const st of Object.values(this.buildings.sets)) st.updateLod?.(this.rig.camera.position);
-    windUniforms.uWind.value = this.gfx.foliageQuality > 0 ? this.wind * (ev?.type === 'storm' ? 1.8 : 1) : 0;
-    this.rain.update(dt, ev && ev.type !== 'drought' ? (ev.type === 'storm' ? 1 : 0.55) : 0, this.rig.cur.target, this.wind);
+    windUniforms.uWind.value = this.gfx.foliageQuality > 0 ? this.wind * (ev?.type === 'storm' || ev?.type === 'flood' ? 1.8 : 1) : 0;
+    this.rain.update(dt, ev && ev.type !== 'drought' ? (ev.type === 'storm' ? 1 : ev.type === 'flood' ? 1.3 : 0.55) : 0, this.rig.cur.target, this.wind, this.rig.camera, this.rig.cur.dist);
     this.life.update(dt, sim);
     this.traffic.update(dt, sim);
+    this.shopProps.update(dt);
+    this.workCrew.update(dt,sim);
     this.scene.fog.density = this.env.fogDensityBase ?? 0.0014;
     this.rig.camera.updateMatrixWorld();
     updateAtmosphere(this.rig.camera, this.env, this.gfx.volumetric);
     // linear-space fog (post-processing path) looks heavier than display-space fog (direct path); match them
     if (this.pipeline.mode === 'composer') this.scene.fog.density *= 0.6;
     this.particles.update(dt, this.buildings, this.env, this.wind);
+    this._shadowThrottle();
     const t0 = performance.now();
     this.perf?.gpuBegin();
     this.pipeline.render(dt);

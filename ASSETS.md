@@ -74,3 +74,11 @@ Photoscanned hero assets from polyhaven.com, licence CC0 1.0 Universal (https://
 - `assets/models/environment/street_rat.glb` — scanned rat (https://polyhaven.com/a/street_rat), ~4.5k tris, reserved for ambient wildlife.
 
 `pine_tree_01` (https://polyhaven.com/a/pine_tree_01) was evaluated and dropped: its source geometry (949 MB bin) exceeds this build machine's memory; `fir_tree_01` covers the conifer slot. `boulder_01` was dropped: meshoptimizer could not simplify its proxy mesh below ~54k tris without visible damage; `rock_07` + `stone_01` cover the slot.
+
+## Performance pass (v5i): tree LODs
+The three photoscan trees ship as pre-generated LODs (`*_lod0/1/2.glb`, made offline with meshoptimizer sloppy simplification; LOD0 jacaranda 2931 tris, fir 935, broadleaf 2661). The original high-poly GLBs (polyhaven fir_tree_01, jacaranda_tree, tree_small_02) are no longer shipped; get them from the source links above to regenerate. Rock GLBs rock_07 and stone_01 were reduced to about 2.5k and 2.0k tris with 512 textures.
+
+
+## v8 props (shops, farm, street): Poly Haven CC0
+
+28 GLB props in `assets/models/props/`, each credited with author and source URL in `assets/models/props/LICENSE-AND-CREDITS.md` and `credits.json`. CC0 1.0. Used for shop interiors/exteriors and UI icons.

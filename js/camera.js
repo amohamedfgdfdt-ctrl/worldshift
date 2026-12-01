@@ -86,7 +86,7 @@ export class CameraRig {
     this._h = viewportH;
     const g = this.goal, c = this.cur;
     g.target.y = this.field.heightAt(g.target.x, g.target.z);
-    const k = 1 - Math.exp(-dt * 11);
+    const k = 1 - Math.exp(-dt * (this.fingerDown ? 34 : 11));   // while a finger drags, the view follows it almost 1:1
     const before = c.dist + c.yaw * 10 + c.pitch * 10 + c.target.x + c.target.z;
     c.target.lerp(g.target, k);
     c.yaw += (g.yaw - c.yaw) * k;

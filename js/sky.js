@@ -42,7 +42,14 @@ void main() {
   }
 
   float md = max(dot(d, -uSunDir), 0.0);
-  col += vec3(0.85, 0.9, 1.0) * smoothstep(0.9993, 0.9997, md) * uNight * 3.0 + vec3(0.34, 0.44, 0.68) * pow(md, 60.0) * uNight * 0.5;
+  {   // Phase 5: larger moon disc with soft maria, plus a cool halo (visual only)
+    float disc = smoothstep(0.99900, 0.99925, md);
+    vec3 mu = normalize(-uSunDir), mt = normalize(cross(mu, vec3(0.0, 1.0, 0.01))), mb = cross(mu, mt);
+    vec2 mp = vec2(dot(d, mt), dot(d, mb)) * 420.0;
+    float maria = fbm(mp * 2.2 + 3.0);
+    vec3 moonCol = vec3(0.90, 0.93, 1.0) * (0.62 + 0.55 * smoothstep(0.35, 0.65, maria));
+    col = mix(col, moonCol * 3.2, disc * uNight) + vec3(0.34, 0.44, 0.68) * pow(md, 60.0) * uNight * 0.5 + vec3(0.18, 0.24, 0.40) * pow(md, 600.0) * uNight;
+  }
   float sd = max(dot(d, uSunDir), 0.0);
   col += uSunColor * (pow(sd, 2000.0) * 40.0 + pow(sd, 45.0) * 0.35 + pow(sd, 6.0) * 0.10);
 

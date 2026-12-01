@@ -8,13 +8,15 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="description" content="WORLDSHIFT: a living-world city simulator that runs in your browser.">
   <title>WORLDSHIFT</title>
-  <link rel="icon" type="image/svg+xml" href="icons/app-icon.svg">
+  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" href="icons/app-icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="campaign.css">
+  <link rel="stylesheet" href="main-menu.css">
   <script>(function(){try{var q=new URLSearchParams(location.search).get("theme");if(q==="b"||q==="a")localStorage.setItem("ws-theme",q);var t=localStorage.getItem("ws-theme")||"b";if(t==="b"){var l=document.createElement("link");l.rel="stylesheet";l.href="theme-b.css";document.head.appendChild(l);var m=document.querySelector("meta[name=theme-color]");if(m)m.content="#171f1c";}}catch(e){var l2=document.createElement("link");l2.rel="stylesheet";l2.href="theme-b.css";document.head.appendChild(l2);}})();</script>
-  <script>(function(){var l=document.createElement("link");l.rel="stylesheet";l.href="ui-v4.css";document.head.appendChild(l);})();</script>
+  <script>(function(){var l=document.createElement("link");l.rel="stylesheet";l.href="ui-v4.css";document.head.appendChild(l);var l3=document.createElement("link");l3.rel="stylesheet";l3.href="landscape.css";document.head.appendChild(l3);})();</script>
 </head>
 <body>
 <div id="app">
@@ -30,6 +32,7 @@
     </div>
     <button id="btn-gfx" class="icon-btn" aria-label="Graphics settings" title="Graphics settings"></button>
     <button id="btn-map" class="icon-btn" aria-label="World map" title="World map"></button>
+    <button id="btn-menu" class="icon-btn" aria-label="Main menu" title="Main menu"></button>
     <button id="btn-settings" class="icon-btn" aria-label="Game settings" title="Game settings"></button>
   </header>
 

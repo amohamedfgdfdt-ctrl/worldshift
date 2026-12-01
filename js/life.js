@@ -226,6 +226,10 @@ export class Life {
     const sdt = Math.min(0.25, dt * running);
     const day = sim.hour >= DAY_START && sim.hour <= DAY_END;
     const f = this.world.field;
+    // presence boost: at the default zoom a 1.4 m villager is only a few pixels on a phone, so
+    // figures grow with camera distance (1x when zoomed in, up to 3.4x far out)
+    const pb = Math.min(3.4, Math.max(1, (this.world.rig?.cur?.dist ?? 100) / 100));
+    this._pb = pb;
 
     // people
     let n = 0;
@@ -252,7 +256,7 @@ export class Life {
       const bob = visible && p.path ? Math.abs(Math.sin(this._t * 9 + p.phase)) * 0.05 : 0;
       this._e.set(0, p.yaw, 0);
       this._q.setFromEuler(this._e);
-      const s = visible ? 1 : 0.0001;
+      const s = visible ? pb : 0.0001;
       this._m.compose(this._p.set(p.x, y + bob, p.z), this._q, this._s.set(s, s, s));
       this.peopleMesh.setMatrixAt(n, this._m);
       this.peopleMesh.setColorAt(n, p.tint);
@@ -289,7 +293,7 @@ export class Life {
       const y = f.heightAt(a.x, a.z);
       this._e.set(0, a.yaw, 0);
       this._q.setFromEuler(this._e);
-      this._m.compose(this._p.set(a.x, y, a.z), this._q, this._s.set(1, 1, 1));
+      this._m.compose(this._p.set(a.x, y, a.z), this._q, this._s.set(pb, pb, pb));
       mesh.setMatrixAt(k, this._m);
     }
     this.animalMeshes.forEach((m, i) => { m.count = counts[i]; m.instanceMatrix.needsUpdate = true; });

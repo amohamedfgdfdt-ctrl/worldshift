@@ -32,8 +32,12 @@ export class HeightField {
     this.generate(seed);
   }
 
-  generate(seed) {
+  generate(seed, opts) {
     this.seed = seed >>> 0;
+    // opts.wide (0..1): stage-specific option that calms the hills and pushes the mountain rim outward,
+    // leaving more flat dry ground. Undefined (old saves, other stages) keeps the original terrain.
+    const wide = Math.max(0, Math.min(1, (opts && opts.wide) || 0));
+    this.terrainOpts = wide ? { wide } : null;
     const rng = mulberry32(this.seed);
     const nA = new Noise2D(this.seed + 11);
     const nB = new Noise2D(this.seed * 3 + 101);
@@ -58,10 +62,10 @@ export class HeightField {
     const base = (u, v) => {
       const e = Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)) * 2;
       const plains = 8.4 - 3.4 * v + nA.fbm(u * 2.6 + 7.3, v * 2.6 + 1.7, 4) * 2.2;
-      const hillsAmt = smoothstep(0.1, 0.6, e) * 0.9 + 0.25;
+      const hillsAmt = (smoothstep(0.1, 0.6, e) * 0.9 + 0.25) * (1 - 0.75 * wide);
       const hills = Math.max(0, nB.fbm(u * 3.2 + 31, v * 3.2 + 11, 5) + 0.12) * 15 * hillsAmt;
-      let M = smoothstep(0.6, 1.0, e);
-      M = Math.max(M, 0.95 * smoothstep(0.42, 0.04, v));
+      let M = smoothstep(0.6 + 0.16 * wide, 1.0, e);
+      M = Math.max(M, 0.95 * smoothstep(0.42 - 0.12 * wide, 0.04, v));
       const ru = riverU(v);
       const exitM = smoothstep(0.72, 0.97, v) * Math.exp(-Math.pow((u - ru) / 0.17, 2));
       M = clamp(M * (1 - exitM), 0, 1);
@@ -104,6 +108,24 @@ export class HeightField {
     const kR = Math.round(0.8 * (S - 1));
     for (let k = kR; k < Math.min(S, kR + 20); k++) bed[k] = Math.max(0.4, Math.min(bed[k], bed[kR - 1] - 0.085 * (k - kR + 1)));
     for (let k = kR + 20; k < S; k++) bed[k] = Math.max(0.5, Math.min(bed[k], bed[k - 1] - 0.004));
+    // Phase 5 waterfalls: inside three windows of the course the same total descent is redistributed
+    // so that 70% of it happens as a short steep step (small waterfalls). Endpoints of each window are
+    // unchanged, so total fall, lake outlet and downstream levels stay the same.
+    this.falls = [];
+    for (const fr of [0.18, 0.26]) {
+      const kc = Math.round(fr * (S - 1)), W = 12, a = bed[kc - W], b = bed[kc + W], D = a - b;
+      if (D < 0.6) continue;
+      const drop = Math.min(D * 0.6, 3.0), st = 5;
+      for (let k = kc - W; k <= kc + W; k++) {
+        const t = (k - (kc - W)) / (2 * W);                      // 0..1 along the window
+        const ramp = clamp((k - (kc - st / 2)) / st, 0, 1);      // 0..1 across the step
+        const sm = ramp * ramp * (3 - 2 * ramp);
+        bed[k] = Math.max(0.5, a - (D - drop) * t - drop * sm);
+      }
+      this.falls.push({ k: kc, v: kc / (S - 1), height: drop });
+    }
+    for (let k = 1; k < S; k++) bed[k] = Math.min(bed[k], bed[k - 1] - 0.001);
+    if (typeof window !== "undefined") window.__falls = this.falls;
     const bedAt = (v) => {
       const f = clamp(v, 0, 1) * (S - 1);
       const k = Math.min(S - 2, Math.floor(f));
@@ -383,7 +405,9 @@ const float NC = ${N.toFixed(1)};`)
   {
     float rockW2 = smoothstep(0.40, 0.72, vSlope) * (uDetailLvl < 0.5 ? 0.55 : 1.0);
     if (rockW2 > 0.003) {
-      float rt1 = texture2D(uRock, wp * 0.043).r;
+      // Project cliff grain on vertical planes, not stretched horizontal UVs.
+      vec2 cliffUV = vec2(wp.x + wp.y * 0.41, vWorldP.y);
+      float rt1 = mix(texture2D(uRock, wp * 0.043).r, texture2D(uRock, cliffUV * 0.075).r, smoothstep(0.45,0.85,vSlope));
       float rt2 = texture2D(uRock, wp * 0.0095 + 0.53).r;
       float rockM = 0.45 + 0.55 * rt1 * (0.6 + 0.55 * rt2);
       diffuseColor.rgb *= mix(1.0, rockM, rockW2 * 0.85);

@@ -2,9 +2,21 @@
 // every module (and the Node based tests) can use it.
 
 export const CELL = 3;                 // world units (metres) per grid cell
-export const N = 128;                  // cells per side
+// World size: new games use 192 cells (576 m). A save made before the expansion carries no `n`, so it is
+// reopened at 128 cells (384 m) exactly as it was. The size is chosen once per page load (see worldN()).
+export const WORLD_N_NEW = 192, WORLD_N_LEGACY = 128;
+function worldN() {
+  try {
+    const q = new URLSearchParams(location.search).get('n');
+    if (q === '128' || q === '192' || q === '256') return +q;
+    const f = sessionStorage.getItem('worldshift.worldN');
+    if (f === '128' || f === '192' || f === '256') return +f;
+  } catch (e) { /* node tests and private mode */ }
+  return WORLD_N_NEW;
+}
+export const N = worldN();             // cells per side
 export const VERTS = N + 1;            // grid nodes per side
-export const SIZE = CELL * N;          // world edge length (384 m)
+export const SIZE = CELL * N;          // world edge length (CELL * N metres)
 export const HALF = SIZE / 2;
 export const DEFAULT_SEED = 7;
 

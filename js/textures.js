@@ -68,6 +68,15 @@ function makeTex(data, size, { mip = true } = {}) {
 // Procedural fallback baked into a canvas, then swapped for a real photo texture
 // (ambientCG, CC0) once it loads. The swap renormalises brightness so the shader's
 // detail multiplier keeps its original average level; on any error the fallback stays.
+// Photo texture resolution cap by saved graphics preset: 1024 only on High/Ultra, else 512.
+function photoMax() {
+  try {
+    const d = JSON.parse(localStorage.getItem('worldshift.terra.graphics.v1') || 'null');
+    if (d && (d.preset === 'high' || d.preset === 'ultra')) return 1024;
+  } catch { /* ignore */ }
+  return 512;
+}
+
 function makePhotoTex(fallback, size, url, { normalizeMean = false } = {}) {
   const cnv = document.createElement('canvas');
   cnv.width = cnv.height = size;
@@ -81,7 +90,17 @@ function makePhotoTex(fallback, size, url, { normalizeMean = false } = {}) {
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
   t.needsUpdate = true;
-  new THREE.ImageLoader().load(url, (img) => {
+  new THREE.ImageLoader().load(url, (img0) => {
+    let img = img0;
+    const mx = photoMax();
+    if (img0.width > mx) {
+      const c1 = document.createElement('canvas');
+      c1.width = c1.height = mx;
+      const x1 = c1.getContext('2d');
+      x1.imageSmoothingQuality = 'high';
+      x1.drawImage(img0, 0, 0, mx, mx);
+      img = c1;
+    }
     if (normalizeMean) {
       const c2 = document.createElement('canvas');
       c2.width = c2.height = img.width;

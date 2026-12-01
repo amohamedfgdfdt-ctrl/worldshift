@@ -4,6 +4,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { ModelBuilder, hex } from './geometry.js';
 import { CELL } from './config.js';
+import { shopGrocery, shopCafe, shopFeed, shopSpice, garage } from './shop-models.js';
 
 // ---------------------------------------------------------------- models
 function houseSmall() {
@@ -256,9 +257,23 @@ export function buildBush() {
 }
 
 export function buildRock() {
+  // Phase 5: angular boulder cluster with strata-like tone shifts (dark wet base, warm lit top,
+  // moss at the foot). Same vertex budget class as before (3 low-detail blobs + 1 slab).
   const b = new ModelBuilder();
-  b.blob(1.1, 0, 0.35, 0, hex(0x77746f), { lump: 0.3, jitter: 0.35, sy: 0.7, detail: 1 });
-  b.blob(0.6, 0.9, 0.2, 0.4, hex(0x6c6964), { lump: 0.3, jitter: 0.35, sy: 0.7, detail: 1 });
+  b.blob(1.15, 0, 0.32, 0, hex(0x5f5c57), { lump: 0.38, jitter: 0.42, sy: 0.62, detail: 1 });      // base mass
+  b.blob(0.8, -0.1, 0.78, 0.05, hex(0x8d877d), { lump: 0.34, jitter: 0.4, sy: 0.55, detail: 1 });   // lit upper block
+  b.blob(0.62, 0.95, 0.2, 0.4, hex(0x6e6a63), { lump: 0.32, jitter: 0.38, sy: 0.7, detail: 1 });    // side boulder
+  b.blob(0.42, -0.85, 0.14, -0.5, hex(0x7b776f), { lump: 0.3, jitter: 0.35, sy: 0.7, detail: 0 });  // small stone
+  b.blob(0.95, 0.05, 0.05, 0.1, hex(0x4f6338), { lump: 0.2, jitter: 0.3, sy: 0.22, detail: 0 });    // moss skirt
+  return b.build();
+}
+
+export function buildLog() {
+  // Phase 5: fallen log with a broken branch stub, lying along +X (visual-only ground detail)
+  const b = new ModelBuilder();
+  b.cyl(0.16, 0.2, 2.6, 0, 0.17, 0, hex(0x5b4330), { seg: 7, rz: Math.PI / 2 });
+  b.cyl(0.07, 0.1, 0.7, 0.4, 0.3, 0.2, hex(0x6a4f38), { seg: 5, rz: Math.PI / 2, rx: 0.7 });
+  b.cyl(0.17, 0.17, 0.05, 1.3, 0.17, 0, hex(0xb89a72), { seg: 7, rz: Math.PI / 2 });
   return b.build();
 }
 
@@ -301,9 +316,45 @@ export const TYPES = {
     key: 'factory_small', name: 'Small Factory', category: 'buildings', icon: 'factory', w: 4, d: 3,
     desc: 'Light industry. Provides jobs (used by the economy in later phases).', jobs: 12, maxDiff: 1.6, build: factorySmall, tint: 'neutral', cap: 100, kind: 'factory',
   },
+  shop_grocery: {
+    key: 'shop_grocery', name: 'Grocery', category: 'buildings', icon: 'house', w: 3, d: 3,
+    desc: 'Sells food to nearby homes.', maxDiff: 1.6, build: shopGrocery, tint: 'neutral', cap: 40, kind: 'shop',
+  },
+  shop_cafe: {
+    key: 'shop_cafe', name: 'Cafe', category: 'buildings', icon: 'house', w: 3, d: 3,
+    desc: 'Sells drinks and snacks.', maxDiff: 1.6, build: shopCafe, tint: 'neutral', cap: 40, kind: 'shop',
+  },
+  shop_feed: {
+    key: 'shop_feed', name: 'Feed Store', category: 'buildings', icon: 'house', w: 3, d: 3,
+    desc: 'Sells animal feed and farm goods.', maxDiff: 1.6, build: shopFeed, tint: 'neutral', cap: 40, kind: 'shop',
+  },
+  shop_spice: {
+    key: 'shop_spice', name: 'Spice Shop', category: 'buildings', icon: 'house', w: 3, d: 3,
+    desc: 'Sells spices, nuts and tea.', maxDiff: 1.6, build: shopSpice, tint: 'neutral', cap: 40, kind: 'shop',
+  },
+  garage: {
+    key: 'garage', name: 'Garage', category: 'buildings', icon: 'factory', w: 4, d: 7,
+    desc: 'Vehicle bays and fuel.', maxDiff: 1.6, build: garage, tint: 'neutral', cap: 40, kind: 'garage',
+  },
   tree: {
     key: 'tree', name: 'Tree', category: 'nature', icon: 'tree', w: 1, d: 1,
     desc: 'Plant a tree. It sways in the wind.', maxDiff: 4, build: buildOak, tint: 'green', cap: 1500, kind: 'tree', foundation: false, solid: false,
+  },
+  tree_pine: {
+    key: 'tree_pine', name: 'Pine', category: 'nature', icon: 'tree', w: 1, d: 1,
+    desc: 'A tall conifer for slopes and cold ground.', maxDiff: 4, build: buildPine, tint: 'green', cap: 1500, kind: 'tree', foundation: false, solid: false,
+  },
+  tree_birch: {
+    key: 'tree_birch', name: 'Birch', category: 'nature', icon: 'tree', w: 1, d: 1,
+    desc: 'A slender, light-leaved tree.', maxDiff: 4, build: buildBirch, tint: 'green', cap: 1500, kind: 'tree', foundation: false, solid: false,
+  },
+  tree_fruit: {
+    key: 'tree_fruit', name: 'Fruit tree', category: 'nature', icon: 'tree', w: 1, d: 1,
+    desc: 'A round orchard tree with warm foliage.', maxDiff: 4, build: buildOak, tint: 'fruit', cap: 1500, kind: 'tree', foundation: false, solid: false,
+  },
+  tree_jacaranda: {
+    key: 'tree_jacaranda', name: 'Jacaranda', category: 'nature', icon: 'tree', w: 1, d: 1,
+    desc: 'A flowering tree with violet blossom.', maxDiff: 4, build: buildOak, tint: 'violet', cap: 1500, kind: 'tree', foundation: false, solid: false,
   },
   farm: {
     key: 'farm', name: 'Farm', category: 'nature', icon: 'wheat', w: 4, d: 4,
@@ -351,6 +402,10 @@ export function tintFor(type, seed) {
     const p = palette[Math.floor(r * palette.length)];
     const s = 0.94 + r2 * 0.1;
     c.setRGB(p[0] * s, p[1] * s, p[2] * s);
+  } else if (type.tint === 'fruit') {
+    const s = 0.95 + r2 * 0.12; c.setRGB(s * 1.12, s * 1.02, s * 0.72);
+  } else if (type.tint === 'violet') {
+    const s = 0.95 + r2 * 0.12; c.setRGB(s * 1.12, s * 0.82, s * 1.28);
   } else if (type.tint === 'green') {
     const s = 0.85 + r2 * 0.3;
     c.setRGB(s * (0.95 + r * 0.1), s, s * (0.9 + r * 0.1));

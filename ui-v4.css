@@ -135,7 +135,7 @@ body.gfx-low .cards .card, body.gfx-low .rail-btn .lamp::after, body.gfx-low .re
 }
 
 /* ===== v4 shape: Pill (user pick) ===== */
-:root{--radius:999px}
+:root{--radius:16px}
 .icon-btn,.btn,.chip,.seg,.res-tog,.play-btn,.evchip{border-radius:999px!important}
 .seg button,.seg button.on{border-radius:999px!important}
 .cicon,.card .cicon,.info-head .cicon,.mode-card .cicon{border-radius:50%!important}
@@ -165,3 +165,7 @@ html[dir="rtl"] .res .bar i, html[dir="rtl"] #trk-bar { transform-origin: right 
 #tutorial .tut-spot { animation: none !important; transition: left .25s ease, top .25s ease, width .25s ease, height .25s ease !important; }
 #fps-hud{direction:ltr;text-align:left;unicode-bidi:isolate}
 .res { min-width: 0; } .res .bar { width: 100%; min-width: 0; max-width: 100%; contain: layout paint; }
+
+/* big containers keep a modest radius (Pill applies to small controls only) so long text never clips in the corners */
+.mode-card, .stage-card, .brief-card, .cmp-detail, .hintbox, .brief-sec, .cmp-screen .card, .result, .modal { border-radius: 18px !important; }
+.mode-card, .stage-card, .brief-card, .cmp-detail, .hintbox, .brief-sec { overflow-wrap: anywhere; min-width: 0; }

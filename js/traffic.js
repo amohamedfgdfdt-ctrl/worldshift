@@ -91,6 +91,18 @@ export class Traffic {
       this.group.add(m);
       return m;
     });
+    // passengers: small figures that step out of a parked car, walk to the door and come back
+    {
+      const fb = new ModelBuilder();
+      fb.box(0.42, 0.7, 0.26, 0, 0.62, 0, hex(0x3b5c7a));
+      fb.box(0.3, 0.3, 0.3, 0, 1.4, 0, hex(0xd9a98a));
+      fb.box(0.14, 0.62, 0.14, -0.14, 0, 0, hex(0x2c2f35)); fb.box(0.14, 0.62, 0.14, 0.14, 0, 0, hex(0x2c2f35));
+      this.figMesh = new THREE.InstancedMesh(fb.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), 64);
+      this.figMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.figMesh.setColorAt(0, new THREE.Color(1, 1, 1)); this.figMesh.count = 0; this.figMesh.frustumCulled = false; this.figMesh.castShadow = true;
+      this.group.add(this.figMesh);
+    }
+    this.figs = [];
     this.cars = [];
     this.maxCars = CAR_BUDGET[1];
     this.trips = 0;
@@ -105,7 +117,9 @@ export class Traffic {
     this._p = new THREE.Vector3();
     this._col = new THREE.Color();
     world.buildings.on('change', (ev) => {
-      if (ev && (ev.type === 'road' || ev.type === 'load' || ev.type === 'place' || ev.type === 'remove')) this._stale = true;
+      if (!ev) return;
+      if (ev.type === 'load') this._stale = 'all';
+      else if ((ev.type === 'road' || ev.type === 'remove') && this._stale !== 'all') this._stale = 'check';   // placing a building never touches the roads: cars keep driving
     });
   }
 
@@ -113,14 +127,14 @@ export class Traffic {
   setShadows(on) { for (const m of this.meshes) m.castShadow = on; }
   get count() { return this.cars.length; }
 
-  clear() { this.cars.length = 0; for (const m of this.meshes) m.count = 0; }
+  clear() { this.figs = []; if (this.figMesh) this.figMesh.count = 0; this.cars.length = 0; for (const m of this.meshes) m.count = 0; }
 
   /** Buildings that a car can actually reach from the road network. */
   _stops() {
     const bs = this.world.buildings, out = [];
     for (const b of bs.buildings.values()) {
       const t = TYPES[b.key];
-      if (!t || t.kind === 'tree') continue;
+      if (!t || t.kind === 'tree' || (b.state.build ?? 1) < 1) continue;
       const cell = bs.accessCell(b);
       if (!cell) continue;
       out.push({ b, cell, kind: t.kind });
@@ -147,6 +161,7 @@ export class Traffic {
       const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz) || 1;
       return { x: p.x + (dz / d) * LANE, z: p.z - (dx / d) * LANE, y: p.y };
     });
+    pts.cells = path;
     return pts;
   }
 
@@ -187,8 +202,19 @@ export class Traffic {
 
   update(dt, sim) {
     const bs = this.world.buildings;
-    if (this._stale) { this._stale = false; this.clear(); }
-    if (!bs.roads.size) { if (this.cars.length) this.clear(); this._sync(); return; }
+    if (this._stale === 'all') { this._stale = false; this.clear(); }
+    else if (this._stale === 'check') {
+      // keep every car whose remaining route is still drivable; drop only cars on tiles that were removed
+      this._stale = false;
+      const net = bs.net; if (net._dirty) net.build();
+      for (const c of this.cars) {
+        if (c.phase && c.phase !== 'drive') continue;
+        const cells = c.pts.cells; let ok = !!cells;
+        if (cells) for (let i = Math.max(0, c.seg); i < cells.length; i++) if (!net.cells.has(cells[i])) { ok = false; break; }
+        if (!ok) this._strand(c);   // the road under it changed: it pulls over beside the road instead of vanishing
+      }
+    }
+    if (!bs.roads.size) { for (const c of this.cars) if (!c.phase || c.phase === 'drive') this._strand(c); }
     const sdt = sim.running ? Math.min(0.25, dt * sim.speed) : 0;
     this._acc += dt;
     if (this._acc > 0.8) {
@@ -197,11 +223,13 @@ export class Traffic {
     }
     // move
     for (const c of this.cars) {
+      if (c.phase && c.phase !== 'drive') { if (sdt > 0) this._parkStep(c, sdt); continue; }
       if (c.wait > 0) { c.wait -= sdt; continue; }
       if (sdt <= 0) continue;
       const step = c.speed * c.slow * sdt;
       this._advance(c, step);
     }
+    this._figsStep(sdt);
     this._separate();
     this._sync();
     // trips per game hour (smoothed, shown in the HUD)
@@ -237,15 +265,7 @@ export class Traffic {
       this._rateTrips++;
       const eco = this.world.sim?.economy;
       if (eco) { eco.stats.trips = (eco.stats.trips || 0) + 1; }
-      const n = c.pts.length;
-      const hx = c.pts[n - 1].x - c.pts[n - 2].x, hz = c.pts[n - 1].z - c.pts[n - 2].z;
-      const stops = this._stops();
-      if (!this._replan(c, stops, Math.random)) { c.dead = true; return; }
-      // if the new trip means turning back on itself, the road ends here: the car
-      // finishes and leaves instead of pivoting at the edge of the deck
-      const ax = c.pts[1].x - c.pts[0].x, az = c.pts[1].z - c.pts[0].z;
-      const d1 = Math.hypot(hx, hz) || 1, d2 = Math.hypot(ax, az) || 1;
-      if ((hx * ax + hz * az) / (d1 * d2) < 0.2) c.dead = true;
+      this._startPark(c, false);
     }
   }
 
@@ -271,7 +291,118 @@ export class Traffic {
     }
   }
 
+  /** Find a free spot beside the road (off the driving lane) near the current road tile and start pulling in. */
+  _startPark(c, stranded) {
+    const bs = this.world.buildings, n = c.pts.length;
+    const sg = Math.max(0, Math.min(c.seg, n - 2));
+    const P = c.pts[sg], Q = c.pts[sg + 1];
+    c.yaw = Math.atan2(Q.x - P.x, Q.z - P.z) || c.yaw || 0;
+    const here = c.pts[Math.min(stranded ? c.seg : n - 1, n - 1)];
+    const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
+    const rx = fz, rz = -fx;                                   // right of travel
+    const cells = c.pts.cells, idx = cells ? cells[Math.min(stranded ? c.seg : cells.length - 1, cells.length - 1)] : -1;
+    const ci = idx % N, cj = (idx - ci) / N;
+    const free = (dx, dz) => { const i = ci + dx, j = cj + dz; return bs.inBounds(i, j) && bs.occAt(i, j) === 0 && !(this.world.water.depth[j * (N + 1) + i] > 0.05); };
+    // the whole car body (about 4.8 x 2.2) has to sit on empty, dry ground, with a margin from the kerb
+    const clear = (x, z) => {
+      for (const [a, b] of [[-2.6, -1.5], [-2.6, 1.5], [2.6, -1.5], [2.6, 1.5], [0, 0]]) {
+        const px = x + fx * a + rx * b, pz = z + fz * a + rz * b;
+        const i = Math.floor((px + HALF) / CELL), j = Math.floor((pz + HALF) / CELL);
+        if (!bs.inBounds(i, j) || bs.occAt(i, j) !== 0 || this.world.water.depth[j * (N + 1) + i] > 0.05) return false;
+      }
+      return true;
+    };
+    // candidate spots: both sides of the road, shifted along it, never on the lane and never inside another parked car
+    const off = CELL * 0.5 + 1.9;
+    const cx = (ci + 0.5) * CELL - HALF, cz = (cj + 0.5) * CELL - HALF;
+    const taken = this.cars.filter((o) => o !== c && o.phase && o.phase !== 'drive' && o.park).map((o) => [o.park.x1, o.park.z1]);
+    const sides = [[rx, rz], [-rx, -rz]].map(([a, b]) => [Math.round(a), Math.round(b)]);
+    let best = null;
+    for (const sh of [0, 3, -3, 6, -6]) for (const sd of sides) {
+      const x = cx + sd[0] * off + fx * sh, z = cz + sd[1] * off + fz * sh;
+      if (!clear(x, z)) continue;
+      if (taken.some(([a, b]) => Math.hypot(a - x, b - z) < 5.4)) continue;
+      best = { x, z, sd }; break;
+    }
+    const garage = !stranded && c.to?.kind === 'garage' ? c.to.b : null;
+    if (garage) {
+      const a=garage.rot*Math.PI/2, co=Math.cos(a), si=Math.sin(a);
+      for(const bx of [-4.5,-1.5,1.5,4.5]) {
+        const x=garage.x+bx*co+6.7*si,z=garage.z-bx*si+6.7*co;
+        if(taken.some(([px,pz])=>Math.hypot(px-x,pz-z)<2.8))continue;
+        best={x,z,sd:[0,0]};c.yaw=a;break;
+      }
+    }
+    if (!best) { if (!stranded) this._replan(c, this._stops(), Math.random); c.wait = 1.5; return; }   // no free kerb here: keep driving and try the next stop
+    const side = best.sd;
+    const ty = this.world.field?.heightAt ? this.world.field.heightAt(best.x, best.z) : here.y;
+    c.park = { x0: here.x, z0: here.z, y0: here.y, x1: best.x, z1: best.z, y1: garage ? garage.y + .32 : Math.max(ty, here.y - 0.15) + 0.02, t: 0, side };
+    c.phase = 'in'; c.timer = 0; c.stranded = !!stranded; c.dwell = garage ? 18 : stranded ? 6 + Math.random() * 5 : 7 + Math.random() * 4;
+    c.pitch = 0; c.px = here.x; c.pz = here.z; c.py = here.y;
+  }
+  _strand(c) { this._startPark(c, true); }
+
+  _parkStep(c, dt) {
+    const P = c.park; c.timer += dt;
+    if (c.phase === 'in') {
+      P.t = Math.min(1, P.t + dt / 1.4);
+      const e = P.t * P.t * (3 - 2 * P.t);
+      c.px = P.x0 + (P.x1 - P.x0) * e; c.pz = P.z0 + (P.z1 - P.z0) * e; c.py = P.y0 + (P.y1 - P.y0) * e;
+      if (P.t >= 1) { c.phase = 'dwell'; c.timer = 0; if (!c.stranded) this._passengers(c); }
+    } else if (c.phase === 'dwell') {
+      if (c.timer >= c.dwell && !this.figs.some((f) => f.car === c && !f.done)) {
+        // plan the next trip from where the car is; if the roads cannot take it anywhere, it stays parked and tries again later
+        const stops = this._stops();
+        const ok = c.stranded ? this._replanFromTile(c, stops) : this._replan(c, stops, Math.random);
+        if (ok) { c.phase = 'out'; P.t = 1; c.timer = 0; } else { c.timer = 0; c.dwell = 8; }
+      }
+    } else if (c.phase === 'out') {
+      P.t = Math.max(0, P.t - dt / 1.2);
+      const e = P.t * P.t * (3 - 2 * P.t);
+      c.px = c.pts[0].x + (P.x1 - c.pts[0].x) * e; c.pz = c.pts[0].z + (P.z1 - c.pts[0].z) * e; c.py = c.pts[0].y + (P.y1 - c.pts[0].y) * e;
+      if (P.t <= 0) { c.phase = 'drive'; c.park = null; c.seg = 0; c.t = 0; c.stranded = false; }
+    }
+  }
+
+  _replanFromTile(c, stops) {
+    const bs = this.world.buildings, cells = c.pts.cells; if (!cells) return false;
+    const start = cells[Math.min(c.seg, cells.length - 1)];
+    if (!bs.net.cells.has(start)) return false;
+    for (let tries = 0; tries < 6; tries++) {
+      const to = stops[(Math.random() * stops.length) | 0]; if (!to) return false;
+      const pts = this._plan({ cell: start }, to);
+      if (!pts || pts.length < 3) continue;
+      c.pts = pts; c.seg = 0; c.t = 0; c.to = to; c.wait = 0;
+      return true;
+    }
+    return false;
+  }
+
+  /** passengers step out of a parked car, walk to the building, go in, and walk back before the car leaves */
+  _passengers(c) {
+    const b = c.to?.b; if (!b) return;
+    const n = Math.random() < 0.45 ? 2 : 1, P = c.park;
+    const hx = b.x, hz = b.z, half = Math.max(b.w, b.d) * CELL * 0.5;
+    let dx = P.x1 - hx, dz = P.z1 - hz; const d = Math.hypot(dx, dz) || 1; dx /= d; dz /= d;
+    const door = { x: hx + dx * (half * 0.92), z: hz + dz * (half * 0.92) };
+    for (let k = 0; k < n && this.figs.length < 60; k++) {
+      this.figs.push({ x0: P.x1 - dz * 0.7 * (k ? 1 : -1), z0: P.z1 + dx * 0.7 * (k ? 1 : -1), y0: P.y1, x1: door.x, z1: door.z, y1: P.y1, t: 0, out: true, inside: 0, car: c, color: [0x3b5c7a, 0x8a4f3a, 0x4d6b4a, 0x6a5a8a][(Math.random() * 4) | 0] });
+    }
+  }
+
+  _figsStep(dt) {
+    for (const f of this.figs) {
+      const car = f.car, dwell = car.dwell || 8;
+      if (f.out) { f.t = Math.min(1, f.t + dt / 3); if (f.t >= 1) { f.out = false; f.inside = 0; f.hidden = true; } }
+      else if (f.hidden) { f.inside += dt; if (f.inside >= Math.max(1, dwell - 7.2)) { f.hidden = false; f.back = true; } }
+      else if (f.back) { f.t = Math.max(0, f.t - dt / 3); if (f.t <= 0) f.done = true; }
+      if (!car.park || car.phase === 'drive') f.done = true;
+    }
+    if (this.figs.some((f) => f.done)) this.figs = this.figs.filter((f) => !f.done);
+  }
+
   _pos(c) {
+    if (c.phase && c.phase !== 'drive') return { x: c.px, z: c.pz, y: c.py };
     const p = c.pts[Math.min(c.seg, c.pts.length - 1)];
     const q = c.pts[Math.min(c.seg + 1, c.pts.length - 1)];
     c._px = p.x + (q.x - p.x) * c.t; c._pz = p.z + (q.z - p.z) * c.t; c._py = p.y + (q.y - p.y) * c.t;
@@ -287,31 +418,42 @@ export class Traffic {
     const eco = sim.economy;
     const s = eco ? eco.s : null;
     const stops = this._stops();
-    if (stops.length < 2) { if (this.cars.length) this.clear(); return; }
+    if (stops.length < 2) { for (const c of this.cars) if (!c.phase || c.phase === 'drive') this._strand(c); return; }
     const demand = Math.max(0, Math.min(this.maxCars, Math.round((s?.pop || 0) / 9) + (s?.connectedFactories || 0) * 2 + (s?.connectedFarms || 0)));
     while (this.cars.length < demand) {
       const car = this._spawn(stops, Math.random);
       if (!car) break;
       this.cars.push(car);
     }
-    if (this.cars.length > demand) {
-      // retire the oldest arrivals first
-      let over = this.cars.length - demand;
-      this.cars = this.cars.filter((c) => (over > 0 && (c.wait > 0 || c.dead) ? (over--, false) : true));
-      while (this.cars.length > demand) { this.cars.pop(); }
+    // cars never vanish because demand dropped: they keep driving and parking. Only a lower graphics budget trims parked ones.
+    if (this.cars.length > this.maxCars) {
+      let over = this.cars.length - this.maxCars;
+      this.cars = this.cars.filter((c) => (over > 0 && c.phase === 'dwell' ? (over--, false) : true));
     }
     this.cars = this.cars.filter((c) => !c.dead);
   }
 
   _sync() {
+    const pb = Math.min(2.3, Math.max(1, (this.world?.rig?.cur?.dist ?? 100) / 130));
     const counts = [0, 0, 0];
+    {
+      let fi = 0;
+      for (const f of this.figs) {
+        if (f.hidden || fi >= 64) continue;
+        const e = f.t, x = f.x0 + (f.x1 - f.x0) * e, z = f.z0 + (f.z1 - f.z0) * e;
+        this._e.set(0, Math.atan2(f.x1 - f.x0, f.z1 - f.z0) * (f.back ? -1 : 1) + (f.back ? Math.PI : 0), 0, 'YXZ'); this._q.setFromEuler(this._e);
+        this._m.compose(this._p.set(x, f.y0, z), this._q, this._s.set(pb, pb, pb));
+        this.figMesh.setMatrixAt(fi, this._m); this._col.setHex(f.color); this.figMesh.setColorAt(fi, this._col); fi++;
+      }
+      this.figMesh.count = fi; this.figMesh.instanceMatrix.needsUpdate = true; if (this.figMesh.instanceColor) this.figMesh.instanceColor.needsUpdate = true;
+    }
     for (const c of this.cars) {
       const p = this._pos(c);
       const m = this.meshes[c.kind], k = counts[c.kind]++;
       if (k >= 32) continue;
       this._e.set(c.pitch || 0, c.yaw, 0, 'YXZ');
       this._q.setFromEuler(this._e);
-      this._m.compose(this._p.set(p.x, p.y + 0.02, p.z), this._q, this._s.set(CAR_SCALE, CAR_SCALE, CAR_SCALE));
+      this._m.compose(this._p.set(p.x, p.y + 0.02, p.z), this._q, this._s.set(CAR_SCALE * pb, CAR_SCALE * pb, CAR_SCALE * pb));
       m.setMatrixAt(k, this._m);
       this._col.setHex(c.color);
       m.setColorAt(k, this._col);

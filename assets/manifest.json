@@ -80,7 +80,6 @@
         {
           "name": "jacaranda_real",
           "weight": 0.4,
-          "url": "models/vegetation/trees/jacaranda_tree.glb",
           "pivot": "base-center",
           "source": {
             "name": "jacaranda_tree",
@@ -96,7 +95,24 @@
           "fit": "height",
           "dimensions": {
             "height": 12.0
-          }
+          },
+          "lods": [
+            {
+              "level": "high",
+              "url": "models/vegetation/trees/jacaranda_lod0.glb",
+              "distance": 0
+            },
+            {
+              "level": "medium",
+              "url": "models/vegetation/trees/jacaranda_lod1.glb",
+              "distance": 45
+            },
+            {
+              "level": "low",
+              "url": "models/vegetation/trees/jacaranda_lod2.glb",
+              "distance": 110
+            }
+          ]
         }
       ],
       "enabled": true,
@@ -172,7 +188,6 @@
         {
           "name": "broadleaf_real",
           "weight": 0.4,
-          "url": "models/vegetation/trees/tree_small_02.glb",
           "pivot": "base-center",
           "source": {
             "name": "tree_small_02",
@@ -188,7 +203,24 @@
           "fit": "height",
           "dimensions": {
             "height": 6.5
-          }
+          },
+          "lods": [
+            {
+              "level": "high",
+              "url": "models/vegetation/trees/broadleaf_lod0.glb",
+              "distance": 0
+            },
+            {
+              "level": "medium",
+              "url": "models/vegetation/trees/broadleaf_lod1.glb",
+              "distance": 45
+            },
+            {
+              "level": "low",
+              "url": "models/vegetation/trees/broadleaf_lod2.glb",
+              "distance": 110
+            }
+          ]
         }
       ],
       "enabled": true,
@@ -264,7 +296,6 @@
         {
           "name": "fir_real",
           "weight": 0.45,
-          "url": "models/vegetation/trees/fir_tree_01.glb",
           "pivot": "base-center",
           "source": {
             "name": "fir_tree_01",
@@ -280,7 +311,24 @@
           "fit": "height",
           "dimensions": {
             "height": 14.0
-          }
+          },
+          "lods": [
+            {
+              "level": "high",
+              "url": "models/vegetation/trees/fir_lod0.glb",
+              "distance": 0
+            },
+            {
+              "level": "medium",
+              "url": "models/vegetation/trees/fir_lod1.glb",
+              "distance": 50
+            },
+            {
+              "level": "low",
+              "url": "models/vegetation/trees/fir_lod2.glb",
+              "distance": 120
+            }
+          ]
         }
       ],
       "enabled": true,

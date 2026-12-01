@@ -328,6 +328,8 @@ export class Tools extends Emitter {
       }
       const route = bs.routeCells(this.anchor, cell);
       if (!route.ok) { this.emit('toast', { text: tr('tool.roadfail'), kind: 'warn' }); return; }
+      const bad = this._deadRoute(route);
+      if (bad) { this.emit('toast', { text: tr(bad), kind: 'warn' }); return; }
       const res = this._buildRoute(route);
       if (res.built) {
         this.emit('toast', {
@@ -345,10 +347,33 @@ export class Tools extends Emitter {
     }
   }
 
+  /**
+   * A road has to connect one place to another. Returns an i18n key when this route would be a pointless stub:
+   * both ends must touch a building or an existing road, and the roads it joins must reach at least two buildings.
+   */
+  _deadRoute(route) {
+    const bs = this.world.buildings, cells = route.cells || [];
+    if (!cells.length) return null;
+    const nb = (i, j) => [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]].filter(([a, b]) => bs.inBounds(a, b));
+    const anchored = ([i, j]) => bs.occAt(i, j) === -1 || nb(i, j).some(([a, b]) => { const o = bs.occAt(a, b); return o > 0 || o === -1; });
+    if (!anchored(cells[0]) || !anchored(cells[cells.length - 1])) return 'tool.roaddead';
+    const places = new Set(), seen = new Set(), q = [];
+    const touch = (i, j) => { for (const [a, b] of nb(i, j)) { const o = bs.occAt(a, b); if (o > 0 && TYPES[bs.buildings.get(o)?.key]?.kind !== 'tree') places.add(o); else if (o === -1 && !seen.has(b * 4096 + a)) { seen.add(b * 4096 + a); q.push([a, b]); } } };
+    for (const [i, j] of cells) { seen.add(j * 4096 + i); touch(i, j); }
+    while (q.length) { const [i, j] = q.pop(); touch(i, j); }
+    return places.size >= 2 ? null : 'tool.roaddead';
+  }
+
   /** Place every new tile of a route, charging the Campaign gate per tile. */
   _buildRoute(route) {
     const bs = this.world.buildings, eco = this.world.sim?.economy;
     let built = 0, spent = 0, stopped = false, bridges = 0;
+    // Check the complete cost before laying anything: no paid half-road stub.
+    if (this.gate && eco) {
+      let total=0;
+      for(const [i,j] of route.cells) if(bs.occAt(i,j)!==-1) total+=eco.costOf(bs.router._eval(i,j)?.bridge?'bridge':'road');
+      if(!eco.canAfford(total)){this.emit('toast',{text:tr('cost.no',{cost:i18n.num(total)}),kind:'warn'});return {built:0,spent:0,bridges:0,stopped:true};}
+    }
     for (const [i, j] of route.cells) {
       if (bs.occAt(i, j) === -1) continue;
       const bridge = !!bs.router._eval(i, j)?.bridge;
@@ -381,6 +406,7 @@ export class Tools extends Emitter {
     if (!from) return { ok: false, reason: 'noroad' };
     const route = bs.routeCells(from, target);
     if (!route.ok) return { ok: false, reason: 'unreachable' };
+    const bad = this._deadRoute(route);if(bad)return {ok:false,reason:bad};
     const res = this._buildRoute(route);
     return { ok: res.built > 0, ...res, route };
   }

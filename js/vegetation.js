@@ -2,10 +2,10 @@
 // Everything is instanced (one draw call per kind) and trees/grass sway in the
 // wind through a small vertex-shader injection.
 import * as THREE from '../vendor/three.module.min.js';
-import { HALF, CELL } from './config.js';
+import { HALF, CELL, VERTS } from './config.js';
 import { Noise2D, mulberry32, smoothstep, clamp } from './utils.js';
 import { InstanceSet, LodInstanceSet } from './instances.js';
-import { buildOak, buildPine, buildBirch, buildOakLow, buildPineLow, buildBirchLow, buildReed, buildBush, buildRock } from './buildings.js';
+import { buildOak, buildPine, buildBirch, buildOakLow, buildPineLow, buildBirchLow, buildReed, buildBush, buildRock, buildLog } from './buildings.js';
 import { hex } from './geometry.js';
 import { injectAtmosphere } from './atmosphere.js';
 
@@ -103,15 +103,16 @@ export class Vegetation {
     this.grassMat = makeWindMaterial({ side: THREE.DoubleSide, roughness: 1 }, this.cullGrass);
 
     this.sets = {
-      oak: new InstanceSet(buildOak(), this.windMat, 900, { name: 'env-oak' }),
-      pine: new InstanceSet(buildPine(), this.windMat, 900, { name: 'env-pine' }),
-      birch: new InstanceSet(buildBirch(), this.windMat, 600, { name: 'env-birch' }),
-      oakL: new InstanceSet(buildOakLow(), this.windMat, 900, { castShadow: false, name: 'env-oak-lod' }),
-      pineL: new InstanceSet(buildPineLow(), this.windMat, 900, { castShadow: false, name: 'env-pine-lod' }),
-      birchL: new InstanceSet(buildBirchLow(), this.windMat, 600, { castShadow: false, name: 'env-birch-lod' }),
+      oak: new InstanceSet(buildOak(), this.windMat, 1400, { name: 'env-oak' }),
+      pine: new InstanceSet(buildPine(), this.windMat, 1400, { name: 'env-pine' }),
+      birch: new InstanceSet(buildBirch(), this.windMat, 900, { name: 'env-birch' }),
+      oakL: new InstanceSet(buildOakLow(), this.windMat, 1400, { castShadow: false, name: 'env-oak-lod' }),
+      pineL: new InstanceSet(buildPineLow(), this.windMat, 1400, { castShadow: false, name: 'env-pine-lod' }),
+      birchL: new InstanceSet(buildBirchLow(), this.windMat, 900, { castShadow: false, name: 'env-birch-lod' }),
       reed: new InstanceSet(buildReed(), this.grassMat, 500, { castShadow: false, name: 'env-reed' }),
       bush: new InstanceSet(buildBush(), this.windMat, 500, { name: 'env-bush' }),
-      rock: new InstanceSet(buildRock(), this.solidMat, 400, { name: 'env-rock' }),
+      rock: new InstanceSet(buildRock(), this.solidMat, 640, { name: 'env-rock' }),
+      log: new InstanceSet(buildLog(), this.solidMat, 140, { name: 'env-log', castShadow: false }),
       fern: new InstanceSet(grassGeometry(false), this.grassMat, 700, { castShadow: false, name: 'env-fern' }),
       tussock: new InstanceSet(grassGeometry(false), this.grassMat, 700, { castShadow: false, name: 'env-tussock' }),
       grass: new InstanceSet(grassGeometry(false), this.grassMat, 6000, { castShadow: false, name: 'env-grass' }),
@@ -294,21 +295,39 @@ export class Vegetation {
 
     // trees
     let trees = 0;
-    for (let a = 0; a < 14000 && trees < 880; a++) {
+    const treeCap = 0;   // V8: no auto-generated trees at start. The player plants them (Nature panel); bushes, rocks and grass stay
+    for (let a = 0; a < 22000 && trees < treeCap; a++) {
       const x = (rng() * 2 - 1) * (HALF - 6), z = (rng() * 2 - 1) * (HALF - 6);
       const h = f.heightAt(x, z), sl = f.slopeAt(x, z);
       if (h > 46 || sl > 0.95 || wet(x, z, 5)) continue;
       const forest = noise.fbm(x * 0.011, z * 0.011, 3) * 0.9 + noise.fbm(x * 0.045, z * 0.045, 2) * 0.35;
       let dens = smoothstep(-0.12, 0.3, forest) * smoothstep(46, 34, h) * smoothstep(0.95, 0.45, sl);
       if (rng() > dens * 0.75 + 0.012) continue;
-      const pinePref = smoothstep(9, 26, h) * 0.85 + 0.08;
+      const pinePref = smoothstep(4, 22, h) * 0.8 + 0.2 + smoothstep(0.1, 0.5, forest) * 0.12;   // denser conifer stands, as in the reference
       const key = rng() < pinePref ? 'pine' : (rng() < 0.3 && h < 24 ? 'birch' : 'oak');
-      const s = 0.65 + rng() * 0.8;
+      const s = (0.65 + rng() * 0.8) * (key === 'pine' ? 1 + rng() * rng() * 0.55 : 1);   // a few tall old conifers
       // per-instance HSL tint: hue / saturation / lightness all wander, so a stand
       // of the same species still reads as many individuals, not copies
       col.setHSL(0.24 + rng() * 0.12, 0.3 + rng() * 0.3, 0.78 + rng() * 0.22);
-      put(key, x, h, z, s, col.clone(), rng() * Math.PI * 2, (rng() - 0.5) * 0.16, 0.045);
+      // shape classes per species: slender / normal / spreading, so one model reads as several tree types
+      const form = rng();
+      const stretch = key === 'oak' ? (form < 0.2 ? -0.28 : form > 0.85 ? 0.22 : 0) : key === 'birch' ? (form < 0.5 ? 0.3 : 0.1) : (form < 0.3 ? 0.35 : form > 0.8 ? -0.12 : 0);
+      put(key, x, h, z, s * (stretch > 0.2 ? 0.85 : 1), col.clone(), rng() * Math.PI * 2, stretch + (rng() - 0.5) * 0.16, 0.045);
       trees++;
+    }
+
+    // fallen logs on the forest floor (Phase 5, visual only)
+    let logs = 0;
+    for (let a = 0; a < 9000 && logs < 90; a++) {
+      const x = (rng() * 2 - 1) * (HALF - 8), z = (rng() * 2 - 1) * (HALF - 8);
+      const h = f.heightAt(x, z), sl = f.slopeAt(x, z);
+      if (h > 40 || sl > 0.5 || wet(x, z, 5)) continue;
+      const forest = noise.fbm(x * 0.011, z * 0.011, 3) * 0.9 + noise.fbm(x * 0.045, z * 0.045, 2) * 0.35;
+      if (forest < 0.12) continue;
+      const t = 0.75 + rng() * 0.4;
+      col.setRGB(t, t, t);
+      put('log', x, h + 0.02, z, 0.8 + rng() * 0.7, col.clone(), rng() * 6.28, 0, 0.03);
+      logs++;
     }
 
     // reeds along the shoreline
@@ -336,9 +355,31 @@ export class Vegetation {
       bushes++;
     }
 
+    // riverbank boulders (Phase 5): large varied rocks clustered at the water edge and a few in the
+    // shallows, so rivers read as rocky rapids. Visual only; placed on the same terrain/water data.
+    let bank = 0;
+    const edge = [];
+    for (let j = 2; j < VERTS - 2; j++) for (let i = 2; i < VERTS - 2; i++) {
+      const x = i * CELL - HALF, z = j * CELL - HALF;
+      if (waterDepthAtNode(x, z) > 0 && (waterDepthAtNode(x + CELL, z) <= 0 || waterDepthAtNode(x - CELL, z) <= 0 || waterDepthAtNode(x, z + CELL) <= 0 || waterDepthAtNode(x, z - CELL) <= 0)) edge.push([x, z]);
+    }
+    for (let a = 0; a < 3000 && edge.length && bank < 150; a++) {
+      const e = edge[Math.floor(rng() * edge.length)];
+      const x = e[0] + (rng() * 2 - 1) * 6, z = e[1] + (rng() * 2 - 1) * 6;
+      if (Math.abs(x) > HALF - 5 || Math.abs(z) > HALF - 5) continue;
+      if (waterDepthAtNode(x, z) > 0.8) continue;
+      const h = f.heightAt(x, z);
+      const big = rng() < 0.22;
+      const sc = big ? 1.8 + rng() * 1.8 : 0.7 + rng() * rng() * 1.8;
+      const t = 0.62 + rng() * 0.38;
+      col.setRGB(t, t * (0.96 + rng() * 0.05), t * (0.9 + rng() * 0.08));
+      put('rock', x, h, z, sc, col.clone(), rng() * 6.28, rng() * 0.45);
+      bank++;
+    }
+
     // rocks
     let rocks = 0;
-    for (let a = 0; a < 9000 && rocks < 330; a++) {
+    for (let a = 0; a < 9000 && rocks < 200; a++) {
       const x = (rng() * 2 - 1) * (HALF - 5), z = (rng() * 2 - 1) * (HALF - 5);
       const h = f.heightAt(x, z), sl = f.slopeAt(x, z);
       if (wet(x, z, 2)) continue;
@@ -349,6 +390,7 @@ export class Vegetation {
       put('rock', x, h, z, 0.5 + rng() * rng() * 2.4, col.clone(), rng() * 6.28, rng() * 0.3);
       rocks++;
     }
+
 
     // ferns: forest understory (moist, shaded, near trees)
     let ferns = 0;

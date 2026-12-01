@@ -22,15 +22,16 @@ window.AUTOPLAY = function (stageId, opts) {
   sim.events.setAutoEnabled(false);
   const st = c.stage(stageId);
   const avail = () => c.available().types;
-  const N = 128;
+  const V0 = Math.round(Math.sqrt(bs.water.depth.length)), N = V0 - 1, MG = Math.round((N - 128) / 2), BIG = MG > 0 && (stageId === 's6' || stageId === 's9'), BIGX = MG > 0 && stageId === 's9';   // bot geometry was tuned for 128 cells: shift its search window to the middle
 
   // ---- pick a straight corridor row that can carry a road
-  const roadFree = (i, j) => { const r = bs.evaluateRoad(i, j); return !!(r.ok || r.exists); };
+  const wetAt = (i, j) => { const d = bs.water.depth, VV = N + 1; return d[j * VV + i] > 0.15 || d[(j + 1) * VV + i] > 0.15 || d[j * VV + i + 1] > 0.15; };
+  const roadFree = (i, j) => { const r = bs.evaluateRoad(i, j); return !!(r.ok || r.exists) && (MG === 0 || !wetAt(i, j)); };   // larger maps: look for a dry corridor first
   let best = { len: 0, j: 0, i0: 0 };
-  for (let j = 26; j < 102; j++) {
+  for (let j = 26 + MG; j < 102 + MG; j++) {
     let start = -1, run = 0;
-    for (let i = 18; i <= 108; i++) {
-      const free = i < 108 && roadFree(i, j);
+    for (let i = 18 + MG; i <= 108 + MG; i++) {
+      const free = i < 108 + MG && roadFree(i, j);
       if (free) { if (start < 0) start = i; run++; }
       else if (start >= 0) { if (run > best.len) best = { len: run, j, i0: start }; start = -1; run = 0; }
     }
@@ -40,7 +41,7 @@ window.AUTOPLAY = function (stageId, opts) {
 
   // ---- roads: the corridor row first, then more rows above/below as space runs out
   let candCache = {};
-  const rows = [0, -6, 6, -12, 12, -18, 18, -24, 24];
+  const rows = BIGX ? [0, -6, 6, -12, 12, -18, 18, -24, 24, -30, 30, -36, 36, -42, 42] : [0, -6, 6, -12, 12, -18, 18, -24, 24];
   let rowAt = 0, roadTiles = 0, bridgeTiles = 0;
   const paveRow = (j) => {
     let n = 0;
@@ -49,6 +50,8 @@ window.AUTOPLAY = function (stageId, opts) {
       if (!eco.canAfford(cost)) break;
       const ev0 = bs.evaluateRoad(i, j);
       const wet = ev0.reason === 'Cannot build on water';
+      if (wet && MG > 0 && n < 12) return 0;     // larger maps: skip rows that would need a bridge early
+      if (wet && MG > 0) break;
       const r = bs.placeRoad(i, j, true, { bridge: wet });
       if (!r || r.exists || r.ok === false) continue;
       eco.charge(r.bridge ? eco.costOf('bridge') : cost);
@@ -58,7 +61,7 @@ window.AUTOPLAY = function (stageId, opts) {
     candCache = {};
     return n;
   };
-  const nextRow = () => { while (rowAt < rows.length) { const j = j0 + rows[rowAt++]; if (j > 22 && j < 106) { if (paveRow(j)) return true; } } return false; };
+  const nextRow = () => { while (rowAt < rows.length) { const j = j0 + rows[rowAt++]; if (j > 22 + MG && j < 106 + MG) { if (paveRow(j)) return true; } } return false; };
   nextRow();
   out.corridor = { j: j0, i0, runLen };
 
@@ -79,7 +82,7 @@ window.AUTOPLAY = function (stageId, opts) {
   };
 
   // river banks flood once the sim runs: homes must sit clearly above the nearest water
-  const hAt = (i, j) => bs.field.heightAt(i * 3 - 192 + 1.5, j * 3 - 192 + 1.5);
+  const hAt = (i, j) => bs.field.heightAt(i * 3 - N * 1.5 + 1.5, j * 3 - N * 1.5 + 1.5);
   let wetCells = null;
   const wet = () => {
     if (wetCells) return wetCells;
@@ -109,8 +112,8 @@ window.AUTOPLAY = function (stageId, opts) {
     const a = [];
     // farms must sit next to surface water, which can be anywhere: scan the whole map
     const wide = key === 'farm' || key === 'water_tank';
-    const jA = wide ? 8 : Math.max(14, j0 - 44), jB = wide ? 120 : Math.min(112, j0 + 44);
-    const iA = wide ? 8 : Math.max(10, i0 - 24), iB = wide ? 120 : Math.min(116, i0 + runLen + 24);
+    const jA = wide ? 8 : Math.max(14 + MG, j0 - 44 - (BIGX ? MG : 0)), jB = wide ? N - 8 : Math.min(112 + MG, j0 + 44 + (BIGX ? MG : 0));
+    const iA = wide ? 8 : Math.max(10 + MG, i0 - 24 - (BIGX ? MG : 0)), iB = wide ? N - 8 : Math.min(116 + MG, i0 + runLen + 24 + (BIGX ? MG : 0));
     const wg = wide ? waterMap(key === 'farm' ? 8 : 4) : null;
     for (let j = jA; j <= jB; j++) for (let i = iA; i <= iB; i++) {
       if (wg && !wg[Math.min(N - 1, j + 2) * N + Math.min(N - 1, i + 2)]) continue;
@@ -120,7 +123,8 @@ window.AUTOPLAY = function (stageId, opts) {
       const ev = bs.evaluate(key, i, j);
       if (ev.ok) a.push([i, j]);
     }
-    a.sort((p, q) => Math.abs(p[1] - j0) - Math.abs(q[1] - j0));
+    if (BIG && wide) { const dd = (p) => Math.hypot(p[1] - j0, Math.max(0, i0 - p[0], p[0] - (i0 + runLen))); a.sort((p, q) => dd(p) - dd(q)); }   // larger maps: nearest to the road corridor first
+    else a.sort((p, q) => Math.abs(p[1] - j0) - Math.abs(q[1] - j0));
     candCache[key] = a;
     return a;
   };
@@ -153,7 +157,7 @@ window.AUTOPLAY = function (stageId, opts) {
     // a farm costs 400 + upkeep: stop at what the goals and the town need
     if (key === 'farm' && ((counts.farm || 0) >= (NEW ? 16 : st.id === 's5' ? 5 : 8) || ((counts.farm || 0) >= Math.max(num('farmsIrrigated') || 0, 2) && eco.s.foodProd >= eco.s.foodDemand * (NEW && o.some((x) => x.type === 'needsDuring') ? 1.9 : 1.1)))) return false;
     // a tank only stores what flows in: do not stack empty tanks
-    if (key === 'water_tank' && (counts.water_tank || 0) >= Math.max(NEW && o.some((x) => x.type === 'waterStored') ? 4 : 2, ...o.filter((x) => x.type === 'build' && x.key === 'water_tank').map((x) => x.n))) return false;
+    if (key === 'water_tank' && (counts.water_tank || 0) >= (BIGX ? (eco.funds > 3000 ? 8 : 3) : BIG && eco.funds > 3000 ? 2 : 0) + Math.max(NEW && o.some((x) => x.type === 'waterStored') ? 4 : 2, ...o.filter((x) => x.type === 'build' && x.key === 'water_tank').map((x) => x.n))) return false;
     // slow build: houses (and their upkeep) wait 90 game minutes apart once there are 3
     if (key.startsWith('house') && (counts[key] || 0) >= 3 && sim.minutes - lastHouseMin < 0) return false;
     const cost = eco.costOf(key);
@@ -172,8 +176,8 @@ window.AUTOPLAY = function (stageId, opts) {
       const b = r.building;
       let linked = !!bs.accessCell(b);
       if (!linked && NEW && key === 'farm' && needAccess && (!accept || accept(b))) {
-        const tg = bs.nearestRoadTile(b, 40), fr = tg && bs.accessTileFor(b, tg), rt = fr && bs.routeCells(fr, tg);
-        if (rt && rt.ok && rt.cells.length <= 40) {
+        const tg = bs.nearestRoadTile(b, Math.round(40 * N / 128)), fr = tg && bs.accessTileFor(b, tg), rt = fr && bs.routeCells(fr, tg);
+        if (rt && rt.ok && rt.cells.length <= Math.round(40 * N / 128)) {
           const need = rt.cells.reduce((a, [ci, cj]) => a + (bs.occAt(ci, cj) === -1 ? 0 : eco.costOf(bs.router._eval(ci, cj)?.bridge ? 'bridge' : 'road')), 0);
           if (eco.funds - cost >= need) {
             let spent = 0;
@@ -203,7 +207,7 @@ window.AUTOPLAY = function (stageId, opts) {
   };
   const placeSource = () => {
     if (!eco.canAfford(eco.costOf('source'))) return false;
-    for (let j = 24; j < 104; j += 2) for (let i = 22; i < 106; i += 2) {
+    for (let j = 24 + MG; j < 104 + MG; j += 2) for (let i = 22 + MG; i < 106 + MG; i += 2) {
       const ev = bs.evaluateSource(i, j);
       if (!ev || !ev.ok) continue;
       const r = bs.placeSource(i, j, 4);
@@ -258,6 +262,7 @@ window.AUTOPLAY = function (stageId, opts) {
     const objNow = c.objectives();
     const saving = fundsT > 0 && objNow.filter((x) => !x.bonus && x.type !== 'funds').every((x) => x.done) && !objNow.filter((x) => x.bonus && x.type === 'energyBalance').some((x) => !x.done && eco.s.esat < 1);
     if (saving && eco.funds < fundsT + 50) { sim.update(0.1); tr.update(0.1, sim); steps++; continue; }
+    if (BIG && eco.needs.has('energy') && eco.s.esat < 0.97 && eco.s.pop > 30 && (counts.wind_turbine || 0) < 16 && eco.funds < eco.costOf('wind_turbine') + 40 && !objNow.filter((x) => !x.bonus).every((x) => x.done)) { sim.update(0.1); tr.update(0.1, sim); steps++; continue; }   // larger maps: save for a turbine instead of spending everything on houses
     // bonus goals count for the third star: do the cheap ones early
     for (const ob of o) { if (ob.bonus && ob.type === 'sources' && (counts.source || 0) < ob.n) { acted = placeSource(); break; } }
     // 1) objectives that name a building outright (build / waterStored / foodStock)
@@ -276,7 +281,7 @@ window.AUTOPLAY = function (stageId, opts) {
     const hk = houseKey(), houseCap = Math.ceil(popT / (CAP[hk] || 4)) + 1;
     const droughtHold = NEW && o.some((x) => x.type === 'needsDuring') && sim.minutes / 60 < 62 && (counts[hk] || 0) >= 9;
     const foodRoom = !NEW || !droughtHold && (!eco.needs.has('food') || (counts[hk] || 0) < 3 + Math.floor(s.foodProd / ((CAP[hk] || 4) * 2 * 0.9)));
-    if (NEW && eco.needs.has('energy') && eco.s.esat < 0.75 && eco.s.pop > 30 && f > 650 && (counts.wind_turbine || 0) < 10) { acted = placeOne('wind_turbine', false); if (!acted) windRetry = steps + 200; }
+    if (NEW && eco.needs.has('energy') && eco.s.esat < (BIG ? 0.97 : 0.75) && eco.s.pop > 30 && f > (BIG ? 280 : 650) && (counts.wind_turbine || 0) < (BIG ? 16 : 10)) { acted = placeOne('wind_turbine', false); if (!acted) windRetry = steps + 200; }
     if (!acted && (counts[hk] || 0) < 2) acted = placeOne(hk, true);
     else if (!acted && f > 350 && canGrowTown && foodRoom && (counts[hk] || 0) < houseCap) acted = placeOne(hk, true);
     if (!acted && f > 950 && facT && (counts.factory_small || 0) < facT && s.pop > 20 && steps >= (facRetry || 0)) {
@@ -308,6 +313,7 @@ window.AUTOPLAY = function (stageId, opts) {
     const h = Math.floor((c.run ? c.run.elapsedGh : 0));
     if (h !== lastH) {
       lastH = h;
+      if (h % 4 === 0) (out.es = out.es || []).push([h, +eco.s.esat.toFixed(2), counts.wind_turbine || 0, Math.round(eco.funds), eco.s.pop]);
       out.log.push([h, eco.s.pop, Math.round(eco.funds), eco.s.wsat.toFixed(2), eco.s.fsat.toFixed(2), eco.s.esat.toFixed(2), eco.stats.trips || 0, Math.max(0, ...[...bs.buildings.values()].filter((b) => b.key === 'farm').map((b) => +bs.floodInfo(b).depth.toFixed(2)))]);
     }
   }
