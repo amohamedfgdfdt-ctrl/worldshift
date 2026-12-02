@@ -12,6 +12,12 @@ export class GameMode {
   constructor({ world, sim, tools, save, ui }) {
     this.world = world; this.sim = sim; this.tools = tools; this.save = save; this.ui = ui;
     this.eco = sim.economy; this.events = sim.events;
+    // An opaque full-screen panel (mode screen, stage list, briefing) hides the 3D scene. Rendering it anyway
+    // starves the main thread on phones, which is what made short taps on Play / Start get lost. Self-healing getter.
+    Object.defineProperty(window, '__screenHold', { configurable: true, get: () => {
+      const s = this.screen, b = document.getElementById('cmp-brief');
+      return !!((s && s.isConnected) || (b && !b.hidden));
+    } });
     this.campaign = new Campaign({ world, sim, save, tools });
     sim.campaign = this.campaign;
     this.mode = 'sandbox';
@@ -353,7 +359,10 @@ export class GameMode {
     c.on('update', () => this._renderHud());
     this.eco.on('tick', () => { if (this.mode === 'campaign') this._renderHud(); });
     this.eco.on('funds', () => this._renderHud());
-    this._poll = setInterval(() => { if (this.mode === 'campaign' && c.run) this._renderHud(); }, 1000);
+    this._poll = setInterval(() => {
+      if (this.mode === 'campaign' && c.run) this._renderHud();
+      this._ensureResult();
+    }, 1000);
   }
 
   _renderHud(force = false) {
@@ -425,8 +434,19 @@ export class GameMode {
   }
 
   // ------------------------------------------------------------ result
+  /** Safety net: a finished stage always shows its result screen, even if the 'finish' event was missed or the panel was lost. */
+  _ensureResult() {
+    const c = this.campaign, run = c.run;
+    if (!run || run.status === 'playing' || !run.result) return;
+    if (document.getElementById('cmp-result') || document.getElementById('cmp-loading') || this.screen?.isConnected) return;
+    if (this._resultFor === run.result) return;      // already shown once for this result and the player moved on
+    this.showResult(run.result);
+  }
+
   showResult(r) {
     if (!r) return;
+    this._resultFor = r;
+    document.getElementById('cmp-result')?.remove();
     const c = this.campaign, s = STAGES.find((x) => x.id === r.stageId), next = c.nextStage(r.stageId);
     const bg = document.createElement('div'); bg.className = 'modal-bg'; bg.id = 'cmp-result';
     const rw = r.newRewards.map((x) => `<span class="reward">${x.kind === 'type' ? t('b.' + x.key) : x.key}</span>`).join('');

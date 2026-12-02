@@ -35,8 +35,10 @@ window.addEventListener('pointerup', (e) => {
   // the button may have been re-rendered between press and release: fall back to what is under the finger
   if (!el.isConnected) { const u = document.elementFromPoint(e.clientX, e.clientY); el = u && u.closest ? u.closest(SEL) : null; }
   else {
+    // The element under the finger can differ from the pressed one only because the pressed look (scale) or an
+    // animation moved it. The finger did not move (checked above), so this is still a tap on `el`: do not drop it.
     const u = document.elementFromPoint(e.clientX, e.clientY);
-    if (u && !el.contains(u)) { const alt = u.closest ? u.closest(SEL) : null; if (alt !== el) return; }
+    if (u && !el.contains(u)) { const alt = u.closest ? u.closest(SEL) : null; if (alt && alt !== el && !el.isConnected) el = alt; }
   }
   if (!usable(el)) return;
   lastSynth = performance.now(); lastEl = el;

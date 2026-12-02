@@ -63,6 +63,26 @@ export class Campaign extends Emitter {
     return false;
   }
   hasCheckpoint(id) { return !!this.cps.list[id]; }
+  /** The finished city of a stage, kept separately so the next stage can always continue from it (even after a restart of the app). */
+  _saveExit(stageId) {
+    try {
+      this.cps.exit = { [stageId]: { at: Date.now(), data: { ...this.save.collect(), ...this.save.hooks.collect() } } };
+      this._saveCps();
+    } catch (err) { console.warn('exit snapshot failed', err); }
+  }
+  _exitOf(stageId) { const x = this.cps.exit && this.cps.exit[stageId]; return x && x.data ? x : null; }
+  /** Put the finished city of `prevId` back into the world as the live campaign world (no result screen, no run). */
+  _restoreExit(prevId) {
+    const x = this._exitOf(prevId); if (!x) return false;
+    const d = JSON.parse(JSON.stringify(x.data));
+    const eco = d.economy, ev = d.events; delete d.campaign;
+    this.events.clear();
+    if (!this.save.applyData(d, 'campaign')) return false;
+    if (eco) this.economy.load(eco);
+    if (ev && this.events.load) this.events.load(ev);
+    this.carry = true; this.curStage = prevId;
+    return true;
+  }
   checkpointInfo(id) { const c = this.cps.list[id]; return c ? { at: c.at, migrated: !!c.migrated } : null; }
   /** Save the whole world exactly as it is now as the entry state of the running stage. */
   _makeCheckpoint(stageId, migrated = false) {
@@ -86,6 +106,7 @@ export class Campaign extends Emitter {
       return this.hasCheckpoint(stageId) ? 'rewind' : 'unavailable';
     }
     if (this.carry && !cur) return 'carry';
+    if (!this.hasCheckpoint(stageId)) { const prev = this.stages[this.indexOf(stageId) - 1]; if (prev && this._exitOf(prev.id)) return 'carry'; }
     return this.hasCheckpoint(stageId) ? 'rewind' : 'new';
   }
 
@@ -144,6 +165,10 @@ export class Campaign extends Emitter {
     const st = this.stage(stageId);
     if (!st || !this.isUnlocked(stageId)) return null;
     kind = kind || this.startKind(stageId);
+    if (kind === 'carry' && !this.carry) {
+      const prev = this.stages[this.indexOf(stageId) - 1];
+      if (prev && this._exitOf(prev.id) && !this._restoreExit(prev.id)) kind = 'new';
+    }
     const w = this.world, sim = this.sim, e = st.env;
     this.tools.setMode('select');
     this.events.clear();
@@ -455,6 +480,7 @@ export class Campaign extends Emitter {
       }
     }
     run.result = result;
+    if (win) this._saveExit(st.id);
     this.save.save(true);
     this.emit('finish', result);
     this.emit('progress');

@@ -143,7 +143,7 @@ async function boot() {
     const limit = gfx.values.fpsLimit;
     const minDt = 1000 / limit;
     if (now - last < minDt - 2.5) return;
-    if (document.hidden || window.__menuHold || window.__loadHold) { last = now; return; }
+    if (document.hidden || window.__menuHold || window.__loadHold || window.__screenHold) { last = now; return; }
     if (preview?.active) { last = now; preview.frame(); return; }
     const dt = Math.min(0.1, Math.max(0.0001, (now - last) / 1000));
     const raw = (now - last) / 1000;
