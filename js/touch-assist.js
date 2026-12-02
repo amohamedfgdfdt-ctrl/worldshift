@@ -5,8 +5,8 @@
 // pressed < 1.2 s), the button gets a pressed look on pointerdown, and the matching native click is
 // swallowed so a tap never fires twice. Mouse input is untouched.
 const SEL = 'button, [role="button"], a[href], .btn, .rail-btn, .mm-btn, .mm-slot, .stage-card, .card[data-key], summary';
-const MOVE = 14, MAX_MS = 1200, DEDUPE_MS = 700;
-let down = null, lastSynth = 0, lastEl = null;
+const MOVE = 14, MAX_MS = 1200, DEDUPE_MS = 600;
+let down = null, lastSynth = 0, lastEl = null, lastX = 0, lastY = 0;
 
 const target = (e) => { const t = e.target; return t && t.closest ? t.closest(SEL) : null; };
 const usable = (el) => el && !el.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.closest('[inert]');
@@ -41,14 +41,18 @@ window.addEventListener('pointerup', (e) => {
     if (u && !el.contains(u)) { const alt = u.closest ? u.closest(SEL) : null; if (alt && alt !== el && !el.isConnected) el = alt; }
   }
   if (!usable(el)) return;
-  lastSynth = performance.now(); lastEl = el;
+  lastSynth = performance.now(); lastEl = el; lastX = e.clientX; lastY = e.clientY;
   el.click();
 }, true);
 
-// swallow the browser's own click that follows a tap we already handled
+// Swallow the browser's own click that follows a tap we already handled. Match by time and finger position, NOT by
+// element: the handled tap often swaps the screen (Play opens the briefing, Start opens the loader), and the browser
+// then delivers its click to whatever new button sits under the finger (Back, Start...), which closed the briefing
+// again or started the stage by mistake. That is why a quick tap seemed to do nothing and only a long press worked.
 window.addEventListener('click', (e) => {
-  if (!e.isTrusted) return;
-  if (lastEl && performance.now() - lastSynth < DEDUPE_MS && (lastEl.contains(e.target) || e.target.contains?.(lastEl))) {
-    e.stopImmediatePropagation(); e.preventDefault(); lastEl = null;
-  }
+  if (!e.isTrusted || !lastEl) return;
+  if (performance.now() - lastSynth > DEDUPE_MS) { lastEl = null; return; }
+  if (e.pointerType === 'mouse') return;
+  if (Math.hypot(e.clientX - lastX, e.clientY - lastY) > 48) return;
+  e.stopImmediatePropagation(); e.preventDefault(); lastEl = null;
 }, true);
