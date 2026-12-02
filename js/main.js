@@ -15,6 +15,7 @@ import { DEFAULT_SEED, isTouchDevice } from './config.js';
 import { Economy, EventSystem } from './economy.js';
 import { GameMode } from './campaign-ui.js';
 import { i18n, t as trI } from './i18n.js';
+import { icon } from './icons.js';
 window.addEventListener('error', (e) => { if (!window.__err) window.__err = String(e.message || e.error && e.error.stack || e).slice(0, 200); });
 import { Tutorial } from './tutorial.js';
 import { MainMenu } from './main-menu.js';
@@ -286,7 +287,7 @@ async function boot() {
       setTimeout(() => { tutorial.start(true); for (let k = 0; k < step; k++) tutorial.next(); }, 2500);
     }
   }
-  { const mb = document.getElementById('btn-menu'); if (mb) { mb.textContent = '\u2630'; mb.addEventListener('click', () => mainMenu?.show({ ingame: true })); if (!mainMenu) mb.hidden = true; } }
+  { const mb = document.getElementById('btn-menu'); if (mb) { mb.innerHTML = icon('house', 18); mb.title = trI('home.btn'); mb.setAttribute('aria-label', trI('home.btn')); mb.addEventListener('click', () => gameMode.backToMainMenu()); if (!mainMenu) mb.hidden = true; } }
   if (gameMode.mode === 'sandbox') sim.events.setAutoEnabled(settings.get().disasters !== false);
   window.__terraReady = true;
   // offline + faster second launch: versioned service worker (skipped on file:// and when ?nosw is set)

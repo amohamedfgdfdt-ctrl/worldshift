@@ -263,3 +263,8 @@
 .wf-site { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 8px; align-items: center; font-size: 12px; margin: 4px 0; }
 .wf-site .pbar { height: 6px; } .wfp .muted { color: var(--muted); font-size: 12px; margin: 6px 0; } .wfp .warn { color: var(--bad); font-size: 12px; }
 .wf-eco .net b { color: var(--accent-2); }
+
+/* back to main menu: pill in the campaign action row, the same pill on its own in free play */
+#cmp-hud .actions { flex-wrap: wrap; }
+#sb-home { position: absolute; z-index: 18; inset-inline-start: calc(12px + var(--sal)); top: calc(76px + var(--sat)); display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; }
+#btn-menu .ic { display: block; }

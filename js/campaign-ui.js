@@ -120,12 +120,26 @@ export class GameMode {
     this.save.useSlot('sandbox');
     this.mode = 'sandbox';
     this.events.setAutoEnabled?.(this.ui.settings?.get().disasters !== false);
+    this._syncHud();
     if (this.events.setIntensity) this.events.setIntensity({ mild: 0.6, normal: 1, severe: 1.5 }[this.ui.settings?.get().evPower] || 1);
     try { localStorage.setItem(MODE_KEY, 'sandbox'); } catch { /* ignore */ }
     if (this.save.hasSave()) this.save.load(); else this.save.newWorld(DEFAULT_SEED);
     this.sim.setRunning(true);
     this.ui.syncControls?.();
     this._syncHud(); this.ui.rebuildLang?.();
+  }
+
+  /** Leave a stage or free play for the main menu: ask first, save, then show the menu (the saved game is what Continue loads). */
+  async backToMainMenu() {
+    const mm = window.TERRA?.mainMenu;
+    if (!mm || mm.open || this._leaving) return;
+    this._leaving = true;
+    try {
+      const ok = await this.ui.confirm({ title: t('home.title'), text: t('home.text'), ok: t('home.ok') });
+      if (!ok) return;
+      this.save.save(true);
+      mm.show({ ingame: false });
+    } finally { this._leaving = false; }
   }
 
   // ------------------------------------------------------------ screens
@@ -308,8 +322,13 @@ export class GameMode {
       <div class="glass evchip" id="ev-chip" hidden></div>
       <div class="glass tracker" id="tracker"><div class="th" data-a="tog"><b id="trk-title"></b><span class="pct" id="trk-pct"></span>▾</div>
         <div class="pbar" style="margin-top:6px"><i id="trk-bar"></i></div><div class="objs" id="trk-objs"></div><div class="hintbox" id="trk-hint" hidden></div></div>
-      <div class="actions"><button class="btn glass" data-a="stages">${icon('menu', 16)} ${t('camp.menu')}</button><button class="btn glass" data-a="wf">${icon('users', 16)} <span class="wf-lbl">${t('wf.btn')}</span></button></div>`;
+      <div class="actions"><button class="btn glass" data-a="stages">${icon('menu', 16)} ${t('camp.menu')}</button><button class="btn glass" data-a="wf">${icon('users', 16)} <span class="wf-lbl">${t('wf.btn')}</span></button><button class="btn glass" data-a="home">${icon('house', 16)} <span class="home-lbl">${t('home.btn')}</span></button></div>`;
     this.app.appendChild(hud); this.hud = hud;
+    // Free play has no campaign HUD, so it gets the same pill on its own, in the same spot under the top bar.
+    const sbh = document.createElement('button'); sbh.id = 'sb-home'; sbh.className = 'btn glass'; sbh.hidden = true;
+    sbh.innerHTML = `${icon('house', 16)} <span class="home-lbl">${t('home.btn')}</span>`;
+    sbh.addEventListener('click', () => this.backToMainMenu());
+    this.app.appendChild(sbh); this.sbHome = sbh;
     const lang = document.createElement('button'); lang.id = 'btn-lang'; lang.className = 'icon-btn'; lang.title = t('ui.lang'); lang.setAttribute('aria-label', t('ui.lang'));
     lang.onclick = () => i18n.toggle();
     const mode = document.createElement('button'); mode.id = 'btn-mode'; mode.className = 'icon-btn';
@@ -322,6 +341,7 @@ export class GameMode {
       else if (b.dataset.a === 'restog') { const m = this.hud.classList.toggle('res-min'); try { localStorage.setItem('worldshift.terra.resmin', m ? '1' : '0'); } catch { /* ignore */ } this._renderHud(true); }
       else if (b.dataset.a === 'stages') this.showStages();
       else if (b.dataset.a === 'wf') this.showWorkforce();
+      else if (b.dataset.a === 'home') this.backToMainMenu();
     });
     if (window.matchMedia?.('(max-width: 860px)').matches) $('#tracker').classList.add('collapsed');
     let rm = null; try { rm = localStorage.getItem('worldshift.terra.resmin'); } catch { /* ignore */ }
@@ -336,6 +356,8 @@ export class GameMode {
     this.modeBtn.title = t('mode.switch');
     const act = this.hud.querySelector('.actions .btn'); if (act) act.innerHTML = `${icon('menu', 16)} ${t('camp.menu')}`;
     const wl = this.hud.querySelector('.wf-lbl'); if (wl) wl.textContent = t('wf.btn');
+    const hl = this.hud.querySelector('.home-lbl'); if (hl) hl.textContent = t('home.btn');
+    if (this.sbHome) this.sbHome.querySelector('.home-lbl').textContent = t('home.btn');
     this._ev = null; this._lastObj = ''; this.ui.rebuildLang?.();
     if (this.briefId && !document.getElementById('cmp-brief')?.hidden) this.showBriefing(this.briefId);
     if (this.screen) { if (this._modeScreen && $('.mode-wrap', this.screen)) { this.showModeScreen(); } else if ($('#cmp-list')) { const id = this.selected, wasDetail = $('#cmp-body').classList.contains('detail'); const keep = this._resume; this.showStages(id); this._resume = keep; if (wasDetail) $('#cmp-body').classList.add('detail'); } }
@@ -344,6 +366,7 @@ export class GameMode {
   _syncHud() {
     const on = this.mode === 'campaign' && !!this.campaign.run;
     this.hud.hidden = !on;
+    if (this.sbHome) this.sbHome.hidden = on || this.mode !== 'sandbox';
     this.modeBtn.textContent = this.mode === 'campaign' ? t('mode.campaign') : t('mode.sandbox');
     if (on) this._renderHud(true);
   }
