@@ -1,5 +1,5 @@
 // Game mode manager + Campaign UI: mode screen, stage list, HUD, objective tracker, results.
-import { Campaign, MODE_KEY } from './campaign.js';
+import { Campaign, MODE_KEY, CUMULATIVE } from './campaign.js';
 import { STAGES } from './campaign-data.js';
 import { icon } from './icons.js';
 import { i18n, t } from './i18n.js';
@@ -108,6 +108,7 @@ export class GameMode {
 
   enterSandbox() {
     if (this.campaign.run) this.campaign.leave();
+    this.campaign.carry = false; this.campaign.curStage = null;
     this.eco.enforce = false; this.eco.needs = new Set();
     this.events.clear();
     this.save.useSlot('sandbox');
@@ -198,8 +199,9 @@ export class GameMode {
       <p style="font-size:12px">${t('camp.starsrule', { p2: i18n.num(s.par[0]), p3: i18n.num(s.par[1]), st: i18n.num(s.stab) })}</p>
       <h4>${t('camp.unlocks')}</h4><div class="rewards">${rw}</div>
       ${info ? `<p style="font-size:12px">${t('res.best')}: ${i18n.num(info.bestDays.toFixed(1))} ${t('res.days')} · ${t('res.stability')} ${i18n.num(info.bestStability)}%</p>` : ''}
-      <div class="cmp-actions">${st === 'locked' ? `<button class="btn" disabled>${icon('lock', 16)} ${t('camp.locked')}</button>` :
-        `${running ? `<button class="btn primary" data-a="resume">${t('camp.continue')}</button><button class="btn" data-a="play" data-id="${id}">${t('camp.restart')}</button>` : `<button class="btn primary" data-a="play" data-id="${id}">${st === 'done' ? t('camp.replay') : t('camp.play')}</button>`}`}</div>`;
+      ${c.startKind(id) === 'restart' || c.startKind(id) === 'rewind' ? `<p style="font-size:12px;color:var(--muted)">${t('camp.restartnote')}</p>` : ''}
+      <div class="cmp-actions">${st === 'locked' ? `<button class="btn" disabled>${icon('lock', 16)} ${t('camp.locked')}</button>` : c.startKind(id) === 'unavailable' ? `<button class="btn" disabled>${t('camp.noreplay')}</button>` :
+        `${running ? `<button class="btn primary" data-a="resume">${t('camp.continue')}</button><button class="btn" data-a="play" data-id="${id}">${t('camp.restart')}</button>` : `<button class="btn primary" data-a="play" data-id="${id}">${c.startKind(id) === 'rewind' ? t('camp.rewind') : st === 'done' ? t('camp.replay') : t('camp.play')}</button>`}`}</div>`;
   }
 
   _stagesClick(e) {
@@ -215,11 +217,14 @@ export class GameMode {
     else if (a === 'play') { this._resume = null; this.showBriefing(b.dataset.id); }
     else if (a === 'restart') {
       this._resume = null; const id = b.dataset.id;
+      if (this.campaign.startKind(id) === 'rewind' && !window.confirm(t('br.rewind.confirm'))) return;
       this.closeBriefing(); this.closeScreen();
       this.startStage(id);
     }
     else if (a === 'bstart') {
-      const id = this.briefId; this.closeBriefing(); this.closeScreen();
+      const id = this.briefId;
+      if (this.campaign.startKind(id) === 'rewind' && !window.confirm(t('br.rewind.confirm'))) return;
+      this.closeBriefing(); this.closeScreen();
       this.startStage(id);
     }
     else if (a === 'bback') this.closeBriefing();
@@ -261,7 +266,14 @@ export class GameMode {
       if (!items.length) return '';
       return `<section class="brief-card ${key}"><h3>${icon(ic, 17)}<span>${t('br.' + key)}</span></h3><ul>${items.join('')}</ul></section>`;
     };
-    const objs = s.objectives.map((o) => `<li class="${o.bonus ? 'bonus' : ''}"><span class="dot"></span><span>${c.label.call({ stageDef: s, _evType: (e) => s.events?.find((x) => x.id === e)?.type }, o)}${o.bonus ? `<span class="tag">${t('camp.bonus')}</span>` : ''}</span></li>`).join('');
+    const kind = c.startKind(id), live = kind === 'carry' || kind === 'carry-same';
+    const haveOf = (o) => {
+      if (!live || !CUMULATIVE.has(o.type)) return '';
+      const cur = c.currentOf(o); if (!cur) return '';
+      return `<small class="have">${cur.remaining > 0 ? t('br.have', { v: i18n.num(cur.v), r: i18n.num(cur.remaining) }) : t('br.havedone', { v: i18n.num(cur.v) })}</small>`;
+    };
+    const objs = s.objectives.map((o) => `<li class="${o.bonus ? 'bonus' : ''}"><span class="dot"></span><span>${c.label.call({ stageDef: s, _evType: (e) => s.events?.find((x) => x.id === e)?.type }, o)}${o.bonus ? `<span class="tag">${t('camp.bonus')}</span>` : ''}${haveOf(o) ? '<br>' + haveOf(o) : ''}</span></li>`).join('');
+    const note = kind === 'carry' || kind === 'carry-same' ? t('br.note.carry') : kind === 'restart' ? t('br.note.restart') : kind === 'rewind' ? t('br.note.rewind') : '';
     const popT = Math.max(0, ...s.objectives.filter((o) => o.type === 'population').map((o) => o.n || 0));
     // a house holds 4 residents; medium houses (8) are unlocked after stage 4
     const cap = STAGES.indexOf(s) >= 4 ? 8 : 4;
@@ -276,7 +288,7 @@ export class GameMode {
       <div class="brief-grid">
         ${sec('stab', 'heart')}${sec('food', 'wheat')}${sec('road', 'road')}
         <section class="brief-card goals"><h3>${icon('target', 17)}<span>${t('br.goals')}</span></h3>
-          <ul class="obj-list">${objs}</ul>${math}${tip}${ev ? `<div class="rewards">${ev}</div>` : ''}</section>
+          <ul class="obj-list">${objs}</ul>${note ? `<p class="brief-math">${note}</p>` : ''}${math}${tip}${ev ? `<div class="rewards">${ev}</div>` : ''}</section>
       </div>
       <div class="brief-actions"><button class="btn primary" data-a="bstart">${icon('play', 16)} ${t('br.start')}</button>
         <button class="btn" data-a="bback">${t('br.back')}</button></div>
@@ -403,7 +415,7 @@ export class GameMode {
       let val = '';
       if (o.event) val = o.done ? '' : (o.v ? `${i18n.num(o.v)} / ${i18n.num(o.target)}` : '');
       else if (o.sustain) val = `${i18n.num(Math.min(o.v, o.target).toFixed(1))} / ${i18n.num(o.target)} h`;
-      else val = `${i18n.num(Math.min(o.v, 1e9))} / ${i18n.num(o.target)}`;
+      else val = `${i18n.num(Math.min(o.v, 1e9))} / ${i18n.num(o.target)}` + (o.cum && o.remaining > 0 ? ` · ${t('obj.togo', { n: i18n.num(o.remaining) })}` : '');
       return `<div class="o ${o.done ? 'done' : ''} ${o.hold ? 'hold' : ''}"><div class="l"><span class="ck"></span><span>${o.label}${o.bonus ? `<span class="tag">${t('camp.bonus')}</span>` : ''}</span></div>${o.done ? '' : `<div class="v">${val}</div><div class="pbar"><i style="width:${o.frac * 100}%"></i></div>`}</div>`;
     }).join('');
     $('#trk-objs').innerHTML = html;
@@ -425,15 +437,17 @@ export class GameMode {
       <div><span>${t('res.min')}</span><b>${i18n.num(Math.round(r.minStability))}%</b></div><div><span>${t('res.pop')}</span><b>${i18n.num(r.pop)}</b></div><div><span>${t('res.funds')}</span><b>${i18n.num(r.funds)}</b></div>
       ${r.win ? `<div><span>${t('res.best')}</span><b>${i18n.num(Math.max(r.stars, r.prevBest))} ★</b></div>` : ''}</div>
       ${r.win ? `<p style="font-size:12px;color:var(--muted);margin:0 0 10px">${t('camp.starsrule', { p2: i18n.num(s.par[0]), p3: i18n.num(s.par[1]), st: i18n.num(s.stab) })}</p>` : ''}
+      ${r.win && r.stars < 3 && !r.bonusOk ? `<p style="font-size:12px;color:var(--muted);margin:0 0 10px">${t('res.bonusmiss')}</p>` : ''}
       ${rw ? `<div class="rw"><h4 style="margin:0 0 6px;font-size:12px;color:var(--muted)">${t('res.new')}</h4><div class="rewards">${rw}</div></div>` : ''}
       <div class="btn-row">${r.win && next ? `<button class="btn primary" data-r="next">${t('res.next')}</button>` : r.win ? `<p style="margin:0">${t('res.allclear')}</p>` : ''}
-        <button class="btn ${r.win ? '' : 'primary'}" data-r="retry">${t('res.retry')}</button><button class="btn" data-r="menu">${t('res.menu')}</button>${r.win ? `<button class="btn" data-r="keep">${t('res.sandbox')}</button>` : ''}</div></div>`;
+        <button class="btn ${r.win ? '' : 'primary'}" data-r="retry">${t('res.retry')}</button><button class="btn" data-r="menu">${t('res.menu')}</button>${r.win ? `<button class="btn" data-r="home">${t('res.home')}</button>` : ''}</div></div>`;
     bg.addEventListener('click', (e) => {
       const b = e.target.closest('[data-r]'); if (!b) return;
       const a = b.dataset.r; bg.remove();
       if (a === 'next') this.startStage(next.id);
-      else if (a === 'retry') { const id = c.run?.stageId || r.stageId; c.run = null; this.startStage(id); }
+      else if (a === 'retry') { this.startStage(c.curStage || r.stageId); }
       else if (a === 'menu') { c.leave(); this._syncHud(); this.showStages(r.stageId); }
+      else if (a === 'home') { c.leave(); this._syncHud(); const mm = window.TERRA?.mainMenu; if (mm) mm.show({ ingame: false }); else this.showStages(r.stageId); }
       else if (a === 'keep') { this.sim.setRunning(true); this._renderHud(); }
     });
     this.ui.el.modal.appendChild(bg);

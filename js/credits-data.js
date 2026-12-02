@@ -1,6 +1,6 @@
 // Editable credits. Add or change entries here; nothing else needs to change.
 // Only real, verifiable credits are listed (see ASSETS.md). Change the name in `author`.
-export const VERSION = '8';
+export const VERSION = '8.1';
 export const CREDITS = {
   author: 'Mohamed Idris',   // shown as "Made by ..." at the top of the Credits panel
   thanks: [

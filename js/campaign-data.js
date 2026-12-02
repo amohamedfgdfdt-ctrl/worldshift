@@ -5,6 +5,9 @@ import { i18n } from './i18n.js';
 /** Items available from the start of the Campaign. Everything else is a reward. */
 export const BASE_KIT = { types: ['house_small', 'tree', 'tree_pine', 'tree_birch', 'tree_fruit', 'tree_jacaranda', 'road', 'water_tank'], tools: ['pour', 'source'] };
 
+/** The one campaign world: every stage continues on it (stage 1's map). Each stage only changes the weather, the buildable window and the goals. */
+export const CAMPAIGN_WORLD = { seed: 7, terrain: { wide: 0.8 } };
+
 // n = target value, h = sustain hours (game time), bonus = only counts for the 3rd star.
 export const STAGES = [
   {

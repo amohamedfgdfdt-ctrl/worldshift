@@ -4,7 +4,7 @@
  * - Updates: the browser re-checks this file on every launch; a new version installs in the background and takes over on the next launch.
  * Works from any sub-path (GitHub Pages /worldshift/): every URL is relative to this file.
  * Saves live in localStorage, which this worker never touches. */
-const VERSION = '8';
+const VERSION = '8.1';
 const ASSET_VERSION = '73208363';
 const SHELL_CACHE = 'worldshift-shell-' + VERSION;
 const ASSET_CACHE = 'worldshift-assets-' + ASSET_VERSION;

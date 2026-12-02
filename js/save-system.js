@@ -96,6 +96,11 @@ export class SaveSystem extends Emitter {
       return true;
     }
     try { sessionStorage.removeItem('worldshift.worldNTried'); } catch (e) { /* ignore */ }
+    return this.applyData(d, this.slot);
+  }
+
+  /** Put a whole saved/checkpoint blob into the live world (same path as a normal load). */
+  applyData(d, slot = this.slot) {
     try {
       const w = this.world;
       this.tools.setMode('select');
@@ -108,7 +113,7 @@ export class SaveSystem extends Emitter {
       w.buildings.recalcBridges();
       this.sim.load(d.sim || {});
       this.settings.apply({ ...(d.settings || {}), save: false });
-      if (this.slot === 'campaign' && this.hooks) this.hooks.apply(d);
+      if (slot === 'campaign' && this.hooks) this.hooks.apply(d);
       else if(this.sim.economy) this.sim.economy.load(d.economy || {});
       w.refreshWaterTexture(); w.refreshCellTexture(); w.waterMesh.update(true);
       this.emit('loaded', d);

@@ -3,7 +3,7 @@
 import { Emitter, clamp } from './utils.js';
 import { STEPS_PER_SEC, GAME_MIN_PER_SEC } from './config.js';
 import { TYPES } from './buildings.js';
-import { STAGES, BASE_KIT } from './campaign-data.js';
+import { STAGES, BASE_KIT, CAMPAIGN_WORLD } from './campaign-data.js';
 import { ECON } from './economy.js';
 import { CAMPAIGN_SAVE_KEY as RUN_KEY } from './config.js';
 export { RUN_KEY };
@@ -11,6 +11,11 @@ import { i18n, t } from './i18n.js';
 
 export const PROGRESS_KEY = 'worldshift.terra.campaign.v1';
 export const MODE_KEY = 'worldshift.terra.mode';
+export const CP_KEY = 'worldshift.terra.campaign.cp.v2';   // stage-entry checkpoints: never touched by autosave
+export const CP_VERSION = 2;
+// Objectives measured on the whole persistent city (what you already built counts). Everything else is stage-specific:
+// sustained holds (timers start at stage entry), events of this stage, trips since entry and new water sources since entry.
+export const CUMULATIVE = new Set(['build', 'roads', 'roadConnected', 'population', 'waterStored', 'foodStock', 'farmsIrrigated', 'energySupply', 'funds', 'jobs', 'income', 'poweredFactories']);
 const EVAL_MIN = 3;       // evaluate every 3 game minutes
 
 export class Campaign extends Emitter {
@@ -23,6 +28,9 @@ export class Campaign extends Emitter {
     this.progress = this._loadProgress();
     this.acc = 0;
     this.sourcesAtStart = 1;
+    this.curStage = null;          // stage whose entry checkpoint is the newest one
+    this.carry = false;            // true while the live world is the one persistent campaign world
+    this.cps = this._loadCps();
   }
 
   // ------------------------------------------------------------ progress / unlocks
@@ -31,7 +39,55 @@ export class Campaign extends Emitter {
     return { v: 1, stages: {} };
   }
   _saveProgress() { try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(this.progress)); } catch { /* ignore */ } }
-  resetProgress() { this.progress = { v: 1, stages: {} }; this._saveProgress(); this.emit('progress'); }
+  resetProgress() { this.progress = { v: 1, stages: {} }; this._saveProgress(); this.cps = { v: CP_VERSION, list: {} }; try { localStorage.removeItem(CP_KEY); } catch { /* ignore */ } this.carry = false; this.curStage = null; this.emit('progress'); }
+
+  // ------------------------------------------------------------ stage-entry checkpoints
+  _loadCps() {
+    try {
+      const d = JSON.parse(localStorage.getItem(CP_KEY) || 'null');
+      if (d && d.v === CP_VERSION && d.list && typeof d.list === 'object') return d;
+    } catch { /* corrupt: start empty, the live save is separate */ }
+    return { v: CP_VERSION, list: {} };
+  }
+  _saveCps() {
+    const tryWrite = () => { localStorage.setItem(CP_KEY, JSON.stringify(this.cps)); return true; };
+    for (let guard = 0; guard < 12; guard++) {
+      try { return tryWrite(); } catch {
+        // storage full: drop the oldest checkpoint that is not the current stage's, then retry
+        const keep = this.curStage;
+        const ids = Object.keys(this.cps.list).filter((k) => k !== keep).sort((a, b) => this.cps.list[a].at - this.cps.list[b].at);
+        if (!ids.length) return false;
+        delete this.cps.list[ids[0]];
+      }
+    }
+    return false;
+  }
+  hasCheckpoint(id) { return !!this.cps.list[id]; }
+  checkpointInfo(id) { const c = this.cps.list[id]; return c ? { at: c.at, migrated: !!c.migrated } : null; }
+  /** Save the whole world exactly as it is now as the entry state of the running stage. */
+  _makeCheckpoint(stageId, migrated = false) {
+    try {
+      const data = { ...this.save.collect(), ...this.save.hooks.collect() };
+      this.cps.list[stageId] = { at: Date.now(), migrated, data };
+      this.cps.v = CP_VERSION;
+      this._saveCps();
+      return true;
+    } catch (err) { console.warn('checkpoint failed', err); return false; }
+  }
+  /** The stage index of the live world (the stage whose entry checkpoint is newest), or -1. */
+  worldStageIndex() { return this.curStage ? this.indexOf(this.curStage) : -1; }
+  /** What starting `stageId` will do: 'new' (fresh world), 'carry' (continue the city), 'restart' (back to its entry checkpoint). */
+  startKind(stageId) {
+    const cur = this.curStage;
+    if (this.carry && cur) {
+      if (cur === stageId) return this.hasCheckpoint(stageId) ? 'restart' : 'carry-same';
+      const i = this.indexOf(stageId), k = this.indexOf(cur);
+      if (i > k) return 'carry';
+      return this.hasCheckpoint(stageId) ? 'rewind' : 'unavailable';
+    }
+    if (this.carry && !cur) return 'carry';
+    return this.hasCheckpoint(stageId) ? 'rewind' : 'new';
+  }
 
   stage(id) { return this.stages.find((s) => s.id === id); }
   indexOf(id) { return this.stages.findIndex((s) => s.id === id); }
@@ -76,37 +132,70 @@ export class Campaign extends Emitter {
 
   /** Begin a stage from scratch: new world from the stage seed, stage environment, fresh economy. */
   start(stageId) {
-    const p = this._begin(stageId); if (!p) return false;
+    const kind = this.startKind(stageId);
+    if (kind === 'restart' || kind === 'rewind') return this._restoreCheckpoint(stageId);
+    const p = this._begin(stageId, kind); if (!p) return false;
     for (let k = 0; k < p.steps; k++) this.world.water.step(1, true);
-    return this._launch(stageId);
+    return this._launch(stageId, p);
   }
 
   /** Loading steps shown by the UI: 1 build the world, 2 settle the river (the long one), 3 finish. */
-  _begin(stageId) {
+  _begin(stageId, kind) {
     const st = this.stage(stageId);
     if (!st || !this.isUnlocked(stageId)) return null;
+    kind = kind || this.startKind(stageId);
     const w = this.world, sim = this.sim, e = st.env;
     this.tools.setMode('select');
     this.events.clear();
-    w.build(st.seed, st.terrain || null);
+    const fresh = kind === 'new' || kind === 'unavailable' || kind === 'carry-same' && !this.carry;
+    if (fresh) w.build(CAMPAIGN_WORLD.seed, CAMPAIGN_WORLD.terrain || null);
     w.buildings.setWindow(st.win);
     const wp = w.water.params;
     wp.flowSpeed = 1; wp.sourceRate = e.sourceRate; wp.sourcesEnabled = true;
     sim.minutes = e.hour * 60; sim.animTime = 0; sim.dayCycle = true;
     sim.setRunning(true); sim.setSpeed(1);
     this.save.settings.apply({ wind: e.wind, cloud: e.cloud, save: false });
-    // let the river reach its resting level first, so the shore does not move under the player's first buildings
-    return { st, steps: Math.round(18 * 60 / GAME_MIN_PER_SEC * STEPS_PER_SEC) };
+    // only a brand-new world needs the river to reach its resting level first
+    return { st, kind, fresh, steps: fresh ? Math.round(18 * 60 / GAME_MIN_PER_SEC * STEPS_PER_SEC) : 0 };
   }
 
-  _launch(stageId) {
+  _launch(stageId, p) {
     const st = this.stage(stageId), w = this.world, e = st.env;
+    const fresh = !p || p.fresh;
     this.economy.enforce = true;
     this.economy.needs = new Set(st.needs);
-    this.economy.reset({ funds: e.funds, food: e.food });
-    this.run = { stageId, status: 'playing', elapsedGh: 0, done: {}, timers: {}, fired: [], warned: [], evAtEnd: {}, evFlood: {}, failTimer: 0, everPop: false };
+    if (fresh) this.economy.reset({ funds: e.funds, food: e.food });
+    else {
+      // one continuous city: money, stock, stability and every building stay. The stage budget is a floor, never a cut.
+      this.economy.funds = Math.max(this.economy.funds, e.funds);
+      this.economy.food = Math.max(this.economy.food, e.food);
+      this.economy.stats.minStability = 100; this.economy.stats.flooded = 0;
+      this.economy.refresh();
+    }
+    this.run = { stageId, status: 'playing', elapsedGh: 0, done: {}, timers: {}, fired: [], warned: [], evAtEnd: {}, evFlood: {}, failTimer: 0, everPop: this.economy.s.pop > 0, base: { trips: this.economy.stats.trips || 0 } };
     this.sourcesAtStart = w.water.sources.length;
-    this.acc = 0;
+    this.acc = 0; this.carry = true; this.curStage = stageId;
+    this._setMode('campaign');
+    this._makeCheckpoint(stageId);
+    this.save.markDirty();
+    this.emit('start', st);
+    this.emit('update');
+    return true;
+  }
+
+  /** Back to how the city was when `stageId` began (entry checkpoint). Everything built earlier stays, only this stage's changes go. */
+  _restoreCheckpoint(stageId) {
+    const cp = this.cps.list[stageId];
+    if (!cp || !cp.data) return false;
+    const st = this.stage(stageId);
+    this.events.clear();
+    const ok = this.save.applyData(JSON.parse(JSON.stringify(cp.data)), 'campaign');
+    if (!ok || !this.run) return false;
+    this.run.status = 'playing'; this.run.result = undefined;
+    this.run.elapsedGh = 0; this.run.done = {}; this.run.timers = {}; this.run.fired = []; this.run.warned = []; this.run.evAtEnd = {}; this.run.evFlood = {}; this.run.failTimer = 0;
+    this.economy.enforce = true; this.economy.needs = new Set(st.needs);
+    this.carry = true; this.curStage = stageId; this.acc = 0;
+    this.sim.setRunning(true); this.sim.setSpeed(1);
     this._setMode('campaign');
     this.save.markDirty();
     this.emit('start', st);
@@ -127,7 +216,13 @@ export class Campaign extends Emitter {
     try {
       onProgress(0, 'build'); await tick();
       const sim = this.sim; const wasRunning = sim.running;
-      const p = this._begin(stageId);
+      const kind = this.startKind(stageId);
+      if (kind === 'restart' || kind === 'rewind') {
+        onProgress(0.5, 'build'); await tick();
+        const okr = this._restoreCheckpoint(stageId);
+        onProgress(1, 'done'); return okr;
+      }
+      const p = this._begin(stageId, kind);
       if (!p) { onProgress(1, 'done'); return false; }
       sim.setRunning(false);
       const w = this.world.water;
@@ -140,7 +235,7 @@ export class Campaign extends Emitter {
       }
       onProgress(0.97, 'finish'); await tick();
       sim.setRunning(true);
-      const ok = this._launch(stageId);
+      const ok = this._launch(stageId, p);
       onProgress(1, 'done');
       return ok;
     } finally { this._loading = false; window.__loadHold = false; }
@@ -148,7 +243,7 @@ export class Campaign extends Emitter {
 
   get loading() { return !!this._loading; }
 
-  restart() { const id = this.run?.stageId; if (id) { this.run = null; this.start(id); } }
+  restart() { const id = this.run?.stageId; if (id) { if (this.hasCheckpoint(id)) this._restoreCheckpoint(id); else { this.run = null; this.start(id); } } }
 
   /** Leave the run (kept in the campaign slot so the player can continue later). */
   leave() {
@@ -177,7 +272,7 @@ export class Campaign extends Emitter {
       case 'build': v = this._count(o, bs, s); cond = v >= target; break;
       case 'roads': v = bs.roads.size; cond = v >= target; break;
       case 'roadConnected': v = s.connected; cond = v >= target; break;
-      case 'trips': v = eco.stats.trips || 0; cond = v >= target; break;
+      case 'trips': v = Math.max(0, (eco.stats.trips || 0) - (run?.base?.trips || 0)); cond = v >= target; break;
       case 'population': v = s.pop; cond = v >= target; break;
       case 'waterStored': v = Math.round(s.waterStock); cond = v >= target; break;
       case 'foodStock': v = Math.round(eco.food); cond = v >= target; break;
@@ -193,18 +288,21 @@ export class Campaign extends Emitter {
       case 'stability': sustain = true; target = o.h; cond = s.pop > 0 && eco.stability >= o.n; break;
       case 'survive': {
         const fin = this.events.done.includes(o.ev);
-        v = run.evFlood[o.ev] ?? 0; target = o.n;
+        v = run?.evFlood?.[o.ev] ?? 0; target = o.n;
         cond = fin && v <= o.n; break;
       }
       case 'needsDuring': {
         const fin = this.events.done.includes(o.ev);
-        cond = fin && run.evAtEnd[o.ev] === true; target = 1; v = cond ? 1 : 0; break;
+        cond = fin && run?.evAtEnd?.[o.ev] === true; target = 1; v = cond ? 1 : 0; break;
       }
       default: break;
     }
-    if (sustain) v = +(run.timers[o.id] || 0).toFixed(1);
+    if (sustain) v = +((run?.timers?.[o.id]) || 0).toFixed(1);
     return { v, target, cond, sustain };
   }
+
+  /** Live value of an objective on the current world, also before a stage starts (briefing: "you already have ..."). */
+  currentOf(o) { try { const m = this.measure(o); return { v: m.v, target: m.target, remaining: Math.max(0, m.target - m.v) }; } catch { return null; } }
 
   /** UI model of the objectives with live progress. */
   objectives() {
@@ -215,7 +313,8 @@ export class Campaign extends Emitter {
       const done = !!this.run.done[o.id];
       const event = o.type === 'survive' || o.type === 'needsDuring';
       const frac = done ? 1 : event ? 0 : clamp(m.target > 0 ? m.v / m.target : 0, 0, 1);
-      return { id: o.id, type: o.type, bonus: !!o.bonus, done, v: m.v, target: m.target, frac, label: this.label(o), sustain: m.sustain, event, hold: m.sustain && m.cond };
+      const cum = CUMULATIVE.has(o.type);
+      return { id: o.id, type: o.type, bonus: !!o.bonus, done, v: m.v, target: m.target, frac, label: this.label(o), sustain: m.sustain, event, hold: m.sustain && m.cond, cum, remaining: cum ? Math.max(0, m.target - m.v) : null };
     });
   }
 
@@ -298,7 +397,7 @@ export class Campaign extends Emitter {
   _evaluate(gh) {
     const run = this.run, st = this.stageDef, eco = this.economy;
     if (eco.s.pop > 0) run.everPop = true;
-    let allDone = true;
+    let allDone = true, holdBonus = false;
     for (const o of st.objectives) {
       if (run.done[o.id]) continue;
       const m = this.measure(o);
@@ -309,7 +408,12 @@ export class Campaign extends Emitter {
       // a survived event whose damage limit was exceeded cannot be completed any more
       if (o.type === 'survive' && !o.bonus && this.events.done.includes(o.ev) && !m.cond) return this._finish(false, 'res.fail.flood');
       if (!o.bonus && !run.done[o.id]) allDone = false;
+      if (o.bonus && m.sustain && !run.done[o.id] && m.cond) holdBonus = true;
     }
+    // V8: when the carried-over city already meets every required goal on arrival, the stage would end before a
+    // sustained bonus (e.g. "power balanced for 8 h") could ever accrue. Keep the stage open, up to 14 h in total,
+    // while that bonus is currently being met; as soon as it breaks, or completes, the stage ends normally.
+    if (allDone && holdBonus && (run.holdGh = (run.holdGh || 0) + gh) < 14) return;
     if (allDone) return this._finish(true);
     // failure: everybody left, or total collapse
     if (run.everPop && eco.s.pop === 0) { run.failTimer += gh; if (run.failTimer > 3) return this._finish(false, 'res.fail.pop'); }
@@ -360,12 +464,12 @@ export class Campaign extends Emitter {
   serializeRun() {
     if (!this.run) return null;
     const r = this.run;
-    return { stageId: r.stageId, status: r.status, elapsedGh: r.elapsedGh, done: r.done, timers: r.timers, fired: r.fired, warned: r.warned, evFlood: r.evFlood, evAtEnd: r.evAtEnd, failTimer: r.failTimer, everPop: r.everPop, sources0: this.sourcesAtStart, win: this.world.buildings.win ? this.world.buildings.win.size : 0, result: r.result || null };
+    return { stageId: r.stageId, status: r.status, elapsedGh: r.elapsedGh, done: r.done, timers: r.timers, fired: r.fired, warned: r.warned, evFlood: r.evFlood, evAtEnd: r.evAtEnd, failTimer: r.failTimer, everPop: r.everPop, base: r.base || { trips: 0 }, sources0: this.sourcesAtStart, win: this.world.buildings.win ? this.world.buildings.win.size : 0, result: r.result || null };
   }
   loadRun(d, ecoData, evData) {
     const st = d && this.stage(d.stageId);
     if (!st) return false;
-    this.run = { stageId: d.stageId, status: d.status || 'playing', elapsedGh: d.elapsedGh || 0, done: d.done || {}, timers: d.timers || {}, fired: d.fired || [], warned: d.warned || [], evFlood: d.evFlood || {}, evAtEnd: d.evAtEnd || {}, failTimer: d.failTimer || 0, everPop: !!d.everPop, result: d.result || undefined };
+    this.run = { stageId: d.stageId, status: d.status || 'playing', elapsedGh: d.elapsedGh || 0, done: d.done || {}, timers: d.timers || {}, fired: d.fired || [], warned: d.warned || [], evFlood: d.evFlood || {}, evAtEnd: d.evAtEnd || {}, failTimer: d.failTimer || 0, everPop: !!d.everPop, base: d.base || { trips: 0 }, result: d.result || undefined };
     this.sourcesAtStart = d.sources0 || 1;
     this.world.buildings.setWindow(d.win || 0);   // saves without a window (older versions) open with the whole world
     this.economy.enforce = true;
@@ -373,7 +477,9 @@ export class Campaign extends Emitter {
     if (ecoData) this.economy.load(ecoData);
     if (evData) this.events.load(evData);
     this._setMode('campaign');
-    this.acc = 0;
+    this.acc = 0; this.carry = true; this.curStage = d.stageId;
+    // saves from before checkpoints existed: the world as loaded becomes this stage's entry checkpoint (nothing is discarded)
+    if (!this.hasCheckpoint(d.stageId)) this._makeCheckpoint(d.stageId, true);
     this.emit('start', st);
     if (this.run.status !== 'playing') this.emit('finish', this.run.result);
     return true;

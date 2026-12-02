@@ -112,8 +112,9 @@ window.AUTOPLAY = function (stageId, opts) {
     const a = [];
     // farms must sit next to surface water, which can be anywhere: scan the whole map
     const wide = key === 'farm' || key === 'water_tank';
-    const jA = wide ? 8 : Math.max(14 + MG, j0 - 44 - (BIGX ? MG : 0)), jB = wide ? N - 8 : Math.min(112 + MG, j0 + 44 + (BIGX ? MG : 0));
-    const iA = wide ? 8 : Math.max(10 + MG, i0 - 24 - (BIGX ? MG : 0)), iB = wide ? N - 8 : Math.min(116 + MG, i0 + runLen + 24 + (BIGX ? MG : 0));
+    const wideE = key === 'wind_turbine' || key === 'solar_plant';
+    const jA = (wide || wideE) ? 8 : Math.max(14 + MG, j0 - 44 - (BIGX ? MG : 0)), jB = (wide || wideE) ? N - 8 : Math.min(112 + MG, j0 + 44 + (BIGX ? MG : 0));
+    const iA = (wide || wideE) ? 8 : Math.max(10 + MG, i0 - 24 - (BIGX ? MG : 0)), iB = (wide || wideE) ? N - 8 : Math.min(116 + MG, i0 + runLen + 24 + (BIGX ? MG : 0));
     const wg = wide ? waterMap(key === 'farm' ? 8 : 4) : null;
     for (let j = jA; j <= jB; j++) for (let i = iA; i <= iB; i++) {
       if (wg && !wg[Math.min(N - 1, j + 2) * N + Math.min(N - 1, i + 2)]) continue;
@@ -150,14 +151,14 @@ window.AUTOPLAY = function (stageId, opts) {
       const hk0 = houseKey(), left = Math.max(0, Math.ceil(popT / (CAP[hk0] || 4)) - (counts[hk0] || 0));
       const minimum = key === 'farm' ? Math.max(farmT, 1) : 1;
       if ((key === 'wind_turbine' || key === 'solar_plant') && (counts.wind_turbine || 0) + (counts.solar_plant || 0) >= 2 + (NEW ? Math.ceil(((counts.farm || 0) + 2 * (counts.factory_small || 0)) / 3) : 0) + Math.ceil(((counts.house_small || 0) + (counts.house_medium || 0)) / 2)) return false;
-      const energyBonus = (key === 'wind_turbine' || key === 'solar_plant') && ((eco.s.esat < 1 && o.some((x) => x.bonus && x.type === 'energyBalance')) || (NEW && eco.s.esat < 0.75 && eco.s.pop > 30 && (counts.wind_turbine || 0) < 10));
+      const energyBonus = (key === 'wind_turbine' || key === 'solar_plant') && ((eco.s.esat < 1 && o.some((x) => x.type === 'energyBalance' && !x.done)) || (NEW && eco.s.esat < 0.75 && eco.s.pop > 30 && (counts.wind_turbine || 0) < 10));
       const foodShort = key === 'farm' && eco.s.foodProd < eco.s.foodDemand * (NEW && o.some((x) => x.type === 'needsDuring') ? 1.6 : 1.05);
       if (!energyBonus && !foodShort && (counts[key] || 0) >= minimum && eco.funds - eco.costOf(key) < left * eco.costOf(hk0) * 0.6 + (key === 'factory_small' ? 0 : Math.max(0, (facT || 0) - (counts.factory_small || 0)) * 950)) return false;
     }
     // a farm costs 400 + upkeep: stop at what the goals and the town need
-    if (key === 'farm' && ((counts.farm || 0) >= (NEW ? 16 : st.id === 's5' ? 5 : 8) || ((counts.farm || 0) >= Math.max(num('farmsIrrigated') || 0, 2) && eco.s.foodProd >= eco.s.foodDemand * (NEW && o.some((x) => x.type === 'needsDuring') ? 1.9 : 1.1)))) return false;
+    if (key === 'farm' && !(eco.s.foodProd < eco.s.foodDemand * 1.05 && (counts.farm || 0) < 40 && eco.funds > 1200) && ((counts.farm || 0) >= (NEW ? 16 : st.id === 's5' ? 5 : 8) || ((counts.farm || 0) >= Math.max(num('farmsIrrigated') || 0, 2) && eco.s.foodProd >= eco.s.foodDemand * (NEW && o.some((x) => x.type === 'needsDuring') ? 1.9 : 1.1)))) return false;
     // a tank only stores what flows in: do not stack empty tanks
-    if (key === 'water_tank' && (counts.water_tank || 0) >= (BIGX ? (eco.funds > 3000 ? 8 : 3) : BIG && eco.funds > 3000 ? 2 : 0) + Math.max(NEW && o.some((x) => x.type === 'waterStored') ? 4 : 2, ...o.filter((x) => x.type === 'build' && x.key === 'water_tank').map((x) => x.n))) return false;
+    if (key === 'water_tank' && !(eco.s.wsat < 0.995 && eco.funds > 1500 && (counts.water_tank || 0) < 16) && (counts.water_tank || 0) >= (BIGX ? (eco.funds > 3000 ? 8 : 3) : BIG && eco.funds > 3000 ? 2 : 0) + Math.max(NEW && o.some((x) => x.type === 'waterStored') ? 4 : 2, ...o.filter((x) => x.type === 'build' && x.key === 'water_tank').map((x) => x.n))) return false;
     // slow build: houses (and their upkeep) wait 90 game minutes apart once there are 3
     if (key.startsWith('house') && (counts[key] || 0) >= 3 && sim.minutes - lastHouseMin < 0) return false;
     const cost = eco.costOf(key);
@@ -281,6 +282,7 @@ window.AUTOPLAY = function (stageId, opts) {
     const hk = houseKey(), houseCap = Math.ceil(popT / (CAP[hk] || 4)) + 1;
     const droughtHold = NEW && o.some((x) => x.type === 'needsDuring') && sim.minutes / 60 < 62 && (counts[hk] || 0) >= 9;
     const foodRoom = !NEW || !droughtHold && (!eco.needs.has('food') || (counts[hk] || 0) < 3 + Math.floor(s.foodProd / ((CAP[hk] || 4) * 2 * 0.9)));
+    if (eco.needs.has('energy') && o.some((x) => x.type === 'energyBalance' && !x.done) && eco.s.wind < eco.s.energyDemand * 1.02 && f > 650 && (counts.wind_turbine || 0) < 40) { out.wd = out.wd || [0, 0, 0]; out.wd[0]++; if (eco.canAfford(eco.costOf('wind_turbine')) && avail().has('wind_turbine')) { for (const [i, j] of scan('wind_turbine').slice(0, 60)) { if (!bs.evaluate('wind_turbine', i, j).ok) continue; const r = bs.place('wind_turbine', i, j, 0, { force: true, silent: true }); if (r && r.ok) { acted = true; out.wd[1]++; candCache = {}; break; } } if (!acted) out.wd[2]++; } }
     if (NEW && eco.needs.has('energy') && eco.s.esat < (BIG ? 0.97 : 0.75) && eco.s.pop > 30 && f > (BIG ? 280 : 650) && (counts.wind_turbine || 0) < (BIG ? 16 : 10)) { acted = placeOne('wind_turbine', false); if (!acted) windRetry = steps + 200; }
     if (!acted && (counts[hk] || 0) < 2) acted = placeOne(hk, true);
     else if (!acted && f > 350 && canGrowTown && foodRoom && (counts[hk] || 0) < houseCap) acted = placeOne(hk, true);
@@ -288,7 +290,7 @@ window.AUTOPLAY = function (stageId, opts) {
       acted = placeOne('factory_small', true);
       if (!acted) { facRetry = steps + 150; out.facFail = (out.facFail || 0) + 1; nextRow(); }
     }
-    if (!acted && f > 500 && eco.needs.has('water') && s.waterStock < Math.max(600, s.waterDemand * 4)) acted = placeOne('water_tank', false);
+    if (!acted && f > 500 && eco.needs.has('water') && (s.waterStock < Math.max(600, s.waterDemand * 4) || s.wsat < 0.995)) acted = placeOne('water_tank', false);
     if (!acted && f > 420 && eco.needs.has('food') && s.foodProd < s.foodDemand * (NEW && o.some((x) => x.type === 'needsDuring') ? 1.9 : 1.25) + 5) {
       out.fb = (out.fb || 0) + 1;
       acted = placeOne('farm', true, (b) => bs.irrigation(b).label === 'Excellent')
@@ -297,7 +299,7 @@ window.AUTOPLAY = function (stageId, opts) {
            || (!NEW && placeOne('farm', false));
     }
     if (out.fb && !acted) out.fbFail = (out.fbFail || 0) + 1;
-    if (!acted && f > 300 && eco.needs.has('energy') && s.esat < 0.98) acted = placeOne('wind_turbine', false);
+    if (!acted && f > 300 && eco.needs.has('energy') && s.esat < (o.some((x) => x.type === 'energyBalance' && !x.done) ? 0.997 : 0.98)) acted = placeOne('wind_turbine', false);
     if (!acted && rich && eco.needs.has('water') && s.wsat < 0.6 && (counts.source || 0) < 4) acted = placeSource();
     if (!acted && rich && s.pop >= popT && s.fsat < 0.8) acted = placeOne('farm', true);
     if (!acted && rich && eco.needs.has('energy') && s.esat < 0.8) acted = placeOne('wind_turbine', false);
@@ -309,6 +311,7 @@ window.AUTOPLAY = function (stageId, opts) {
     sim.update(0.1);
     tr.update(0.1, sim);
     steps++;
+    if (steps % 20 === 0 && window.gc) { candCache = {}; window.gc(); }
     if (steps % 50 === 0) window.__dbg = [steps, Math.round(sim.minutes), Object.keys(counts).map((k) => k + counts[k]).join(','), Math.round(eco.funds)];
     const h = Math.floor((c.run ? c.run.elapsedGh : 0));
     if (h !== lastH) {
@@ -317,6 +320,7 @@ window.AUTOPLAY = function (stageId, opts) {
       out.log.push([h, eco.s.pop, Math.round(eco.funds), eco.s.wsat.toFixed(2), eco.s.fsat.toFixed(2), eco.s.esat.toFixed(2), eco.stats.trips || 0, Math.max(0, ...[...bs.buildings.values()].filter((b) => b.key === 'farm').map((b) => +bs.floodInfo(b).depth.toFixed(2)))]);
     }
   }
+  { let tail = 0; while (!finished() && tail++ < 20000) { if (tail % 40 === 1 && eco.needs.has('energy') && eco.s.wind < eco.s.energyDemand * 1.03 && eco.canAfford(eco.costOf('wind_turbine'))) { candCache = {}; for (const [i, j] of scan('wind_turbine').slice(0, 60)) { if (!bs.evaluate('wind_turbine', i, j).ok) continue; const r = bs.place('wind_turbine', i, j, 0, { force: true, silent: true }); if (r && r.ok) break; } } sim.update(0.1); tr.update(0.1, sim); } }   // required goals done: let a held sustained bonus finish
   sim.setSpeed(1);
 
   const obj = c.objectives().map((x) => ({ id: x.id, type: x.type, bonus: x.bonus, done: x.done, v: x.v, target: x.target }));
